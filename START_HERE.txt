@@ -1,0 +1,56 @@
+﻿PaperBridge 0.1.0-rc.1    Windows x64 个人文献库
+
+准备
+将 ZIP 完整解压到当前用户有写入权限的本地目录。无需安装 Python、Excel 或浏览器插件。
+程序未签名。按单位软件管理要求使用，遇到拦截不要关闭安全防护。
+用 PowerShell 的 Get-FileHash -Algorithm SHA256 核对 ZIP 的 .sha256 文件。SHA256.txt 记录包内 EXE 的校验值。
+
+一  先做离线测试
+1. 双击 self-test.cmd，稍等几秒。看到 PASS 即完成，看到 FAIL 请记录退出码。
+   若计算机不允许运行脚本，可直接使用第 2 步。自检只使用临时模拟数据。
+2. 双击 PaperBridge.exe，点击“筛查本地表格”，选择同目录的 offline-demo.csv。
+   打开报告，在“局部重复”中应看到两条各 8 点的结果。
+   C1:J1 与 B2:I2 数值相同。B3:I3 与 D4:K4 的三位小数部分相同。
+   “整段序列线索”为 0。示例是人工构造的测试数据。
+   默认报告位于 library\reviews 下，包含 review.html 和 review.json。
+
+二  验证公开正文与源数据
+逐条粘贴以下内容，每次一行，点“开始获取”。测试样例不会自动提交。
+1. 10.1007/s10994-006-6226-1
+   选择相应任务，检查正文来源、匹配依据、实际页数和附件状态。
+2. https://www.nature.com/articles/s43018-023-00671-3#MOESM33
+   保持勾选“补充材料及源数据”。这条只取指定 Excel，正常时显示“仅取附件”。
+   点击“筛查本批”，对照工作表中的数据单元格查看公式、引用和缓存。
+   若链接或文件版本改变，按“附件清单”和 SHA-256 核对来源。
+
+三  验证校内订阅
+先在普通浏览器中挑一篇已确认可通过校内订阅下载且此前未存档的论文。
+切换到新的保存位置，取消“查询开放版本”，单独粘贴该论文的 DOI 或出版商稳定网址。
+查看正文状态、metadata.json 的 main.method 和下载来源，核对 PDF 首页与全文页数。
+公开样例或附件获取成功，均不能证明校内订阅生效。
+若出现验证，等待当前批次结束后，选中该行并点“浏览器接管”。
+让网页自行加载，必要时手动验证。按提示将 PDF 另存到复制好的 inbox 路径。
+程序只轮询本地文件，30 分钟到期可继续等。不要连续刷新页面或反复提交任务。
+附件也可用“导入附件”保存。测试后可重新勾选“查询开放版本”。
+
+四  若需要反馈
+记录版本、Windows 版本、公开 DOI、浏览器能否下载、任务状态、错误文字及是否出现验证。
+请隐去账号、Cookie、临时链接、个人路径和受限内容。无需发送整个论文库。
+软件不会远控电脑或自动传送论文。仅在机构授权范围内使用。
+公式、连续重复和比例关系仅是复核线索。请区分测量记录、数据处理、坐标轴及共享对照。
+本工具只管理本地文献。若需双机传输，请使用 PaperBridge Link，并按 LINK_GUIDE.txt 配对。
+
+五  从源码构建（可选）
+
+完整源码及许可说明见 source、LICENSE 和 licenses。日常使用无需执行下列命令。
+在项目根目录或便携包的 source 目录打开 PowerShell，使用 Windows x64 Python 3.13。
+建议创建独立的虚拟环境，按顺序执行下列命令。若机构限制脚本运行，请先咨询管理员。
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt PyInstaller==6.22.3
+python -m unittest test_paperbridge test_upgrade test_screening
+.\build.ps1
+python pack.py
+
+输出为 PaperBridge-0.1.0-rc.1-Windows-x64.zip 及其 .sha256 文件。

@@ -1,0 +1,5 @@
+requests==2.33.1
+beautifulsoup4==4.14.3
+pypdfium2==5.6.0
+openpyxl==3.1.5
+et_xmlfile==2.0.0
