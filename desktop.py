@@ -2,6 +2,7 @@
 
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -13,6 +14,8 @@ from urllib.parse import urlsplit
 from paperbridge import LIB, STATUS, VERSION, Collector, record
 from screening import batch_files, publish
 from sources import clean_url, doi_url
+from update_install import run_helper
+from update_ui import UpdatePanel
 
 NAVY = "#152E40"
 TEAL = "#006D64"
@@ -141,7 +144,7 @@ def task_details(row):
 
 
 class Desk:
-    def __init__(self, w, root=LIB):
+    def __init__(self, w, root=LIB, *, enable_updates=False):
         self.w = w
         self.root = root
         self.results = {}
@@ -201,6 +204,8 @@ class Desk:
             side="left", pady=6
         )
         self.count = tk.StringVar(value="就绪")
+        if enable_updates:
+            self.updates = UpdatePanel(w, head, "PaperBridge", lambda: self.busy or bool(self.waiting))
         tk.Label(head, textvariable=self.count, fg="white", bg=NAVY).pack(side="right")
         body = ttk.Frame(w, padding=(22, 15, 22, 14))
         body.pack(fill="both", expand=True)
@@ -767,7 +772,10 @@ class Desk:
 
 
 if __name__ == "__main__":
-    import sys
+    if sys.argv[1:] == ["--apply-update"]:
+        sys.exit(run_helper("PaperBridge"))
+    if sys.argv[1:] == ["--self-test"] and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION:
+        sys.exit(10)
 
     win = tk.Tk()
     if sys.argv[1:] in (["--self-test"], ["--check-springer"]):
@@ -842,5 +850,5 @@ if __name__ == "__main__":
             doc.close()
             win.destroy()
     else:
-        Desk(win)
+        Desk(win, enable_updates=True)
         win.mainloop()

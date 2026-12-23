@@ -1,4 +1,13 @@
-﻿PaperBridge 0.1.0-rc.1    Windows x64 个人文献库
+﻿PaperBridge 0.1.0-rc.2    Windows x64 个人文献库
+
+软件更新
+旧版需要完整解压新包一次。请保留 release.json 及随包文件，勿把两个程序解压到同一目录。
+右上角“检查更新”中可以切换稳定版、公测版和内测版，也可关闭自动检查。本版默认公测版。
+启动和运行期间每 12 小时自动检查一次。跳过的版本也可手动找回。源码模式仅支持检查更新。
+等本批任务结束，保存未提交的输入，再确认“下载并更新”。请勿修改随包文件，文献库会保留。
+程序核对 GitHub 便携包和 SHA-256 后原地更新并重启。安装或自检失败时尝试回退。
+错误记录见 %LOCALAPPDATA%\PaperBridgeUpdates\PaperBridge\update.log。
+发布页 https://github.com/LoidInfinity/Paper-Bridge/releases
 
 准备
 将 ZIP 完整解压到当前用户有写入权限的本地目录。无需安装 Python、Excel 或浏览器插件。
@@ -53,4 +62,4 @@ python -m unittest test_paperbridge test_upgrade test_screening
 .\build.ps1
 python pack.py
 
-输出为 PaperBridge-0.1.0-rc.1-Windows-x64.zip 及其 .sha256 文件。
+输出为 PaperBridge-0.1.0-rc.2-Windows-x64.zip 及其 .sha256 文件。

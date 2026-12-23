@@ -1,6 +1,7 @@
 """Build portable Windows archives from explicit source and component allowlists."""
 
 import hashlib
+import json
 import sys
 import tempfile
 from importlib.metadata import PackageNotFoundError, distribution
@@ -12,6 +13,12 @@ from version import VERSION
 BASE = Path(__file__).resolve().parent
 CORE = (
     "version.py",
+    "updates.py",
+    "update_install.py",
+    "update_ui.py",
+    "test_updates.py",
+    "test_update_install.py",
+    "test_update_ui.py",
     "paperbridge.py",
     "sources.py",
     "attachments.py",
@@ -119,6 +126,15 @@ def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_comp
             for key, data in extra_files.items():
                 z.writestr(key, data)
             licenses(z, extra_deps, extra_components)
+        with ZipFile(archive, "a", compression=ZIP_DEFLATED) as z:
+            manifest = {
+                "format": 1,
+                "product": name,
+                "version": VERSION,
+                "files": {key: hashlib.sha256(z.read(key)).hexdigest() for key in z.namelist()},
+            }
+            extra_files["release.json"] = json.dumps(manifest, sort_keys=True).encode("utf-8")
+            z.writestr("release.json", extra_files["release.json"])
         with ZipFile(archive) as z:
             names = z.namelist()
             expected = set(files) | set(extra_files)
@@ -138,7 +154,7 @@ def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_comp
                     raise ValueError(f"Missing notices for {part}")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         checksum = archive.with_suffix(".zip.sha256")
-        checksum.write_text(f"{digest}  {dest.name}\n", encoding="ascii")
+        checksum.write_text(f"{digest}  {dest.name}\n", encoding="ascii", newline="\n")
         archive.replace(dest)
         checksum.replace(dest.with_suffix(".zip.sha256"))
     print(len(names), dest, dest.stat().st_size, digest)

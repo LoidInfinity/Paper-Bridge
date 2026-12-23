@@ -1,6 +1,6 @@
 # Paper-Bridge
 
-**0.1.0-rc.1 · Windows x64 · 中文界面**
+**0.1.0-rc.2 · Windows x64 · 中文界面**
 
 PaperBridge 按 DOI 查找并核对论文正文，单独保存补充材料和源数据。PaperBridge Link 在两台获准使用的电脑之间传递任务和结果。两者都可以独立运行。
 
@@ -9,6 +9,26 @@ PaperBridge 按 DOI 查找并核对论文正文，单独保存补充材料和源
 | 在当前电脑获取、导入论文，或离线筛查表格 | `desktop.py` | [本地版指南](START_HERE.txt) |
 | 从另一台电脑提交 DOI，查看校内处理和回传进度 | 两端都运行 `link_desktop.py` | [双机配对、补发与故障排查](LINK_GUIDE.txt) |
 | 用脚本读取进度、文件清单和校验值 | 配对后运行 `link_cli.py status` | 返回 JSON，可能包含题名和本地路径 |
+
+## 安装与更新
+
+从 [GitHub Releases](https://github.com/LoidInfinity/Paper-Bridge/releases) 下载对应的 Windows x64 便携包和同名 `.zip.sha256`。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对下载文件。将两个包分别完整解压到本人可写的独立目录，保留 `release.json` 和其余随包文件。
+
+**从 0.1.0-rc.1 或更早版本升级**需要手动换包一次。先停止旧程序，保留旧目录和文献库，分别解压新版。启动本地版后选择原有文献库。双机用户请在两台电脑上分别更新 Link，沿用原 Windows 用户和配对设置。
+
+从 0.1.0-rc.2 开始，两个程序右上角都有“检查更新”。采用 [Reconnect 的发布方式](https://github.com/LoidInfinity/Reconnect)，每个程序独立检查并更新自己的便携包。
+
+| 选项 | 行为 |
+| --- | --- |
+| 自动检查更新 | 默认开启，启动后及运行期间检查，自动请求至少间隔 12 小时。关闭后仍可手动检查。 |
+| 稳定版 / 公测版 / 内测版 | 稳定版只收正式版，公测版另收 beta 和 rc，内测版接收所有预发行版。当前 rc 默认公测版。 |
+| 跳过此版本 | 停止自动提示本次版本。手动检查仍可找回。 |
+| 下载并更新 | 确认后下载、校验并原地更新。需要先结束正在运行的任务或停止文献桥，重启后手动启动通道。 |
+
+- 更新器从官方 GitHub Releases 读取版本、ZIP 和校验文件，核对下载大小、SHA-256、产品、版本及包内清单。校验值来自同一发布渠道，不能替代独立的软件签名。
+- 更新只替换便携包中的程序文件。若发现将被覆盖的文件有本地修改，安装会停止。文件替换或新版离线自检失败时尝试还原原文件，回退不完整时保留备份并提示。意外断电等情况请先保留原目录再手动解压恢复。
+- 两个程序的偏好和日志分别位于 `%LOCALAPPDATA%\PaperBridgeUpdates\PaperBridge` 和 `%LOCALAPPDATA%\PaperBridgeUpdates\PaperBridge-Link`。检查时不会上传文献、配对码或 Cookie。源码模式只检查和查看版本，请通过 Git 手动更新。
+- 文献桥不会向另一台电脑推送可执行文件。两台电脑各自从 GitHub 下载，只有本机用户确认后才会安装。
 
 ## 怎样读懂一次回传
 
@@ -68,6 +88,12 @@ python pack_link.py
 ```
 
 两个 ZIP 和各自的 `.sha256` 文件输出到项目根目录。完整解压后可运行 `self-test.cmd`。程序未做代码签名。
+
+### 发布新版本
+
+更新 `version.py` 与指南，提交后推送与版本一致的标签，例如 `0.1.0-rc.2`（可加前缀 `v`）。[发布工作流](.github/workflows/release.yml) 会在 Windows 运行测试并构建两份 ZIP，按更新器规则解压校验并运行自检，最后将两个包和两份校验文件发布到同一个 Release。带先行版本后缀的标签生成预发行版。只有提交或标签、没有 Release 时，更新器无法分发新包。
+
+在打好两个包的本地仓库中可执行 `python release_check.py 0.1.0-rc.2 --packages` 验证这一步。
 
 ## 访问范围与隐私
 

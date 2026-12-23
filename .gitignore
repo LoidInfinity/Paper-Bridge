@@ -52,6 +52,8 @@ sync-v1/
 .env
 .env.*
 .pblink.lock
+.pb-update-*/
+.pb-update.lock
 *.ask
 *.seen
 *.ack

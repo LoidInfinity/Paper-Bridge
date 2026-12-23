@@ -17,6 +17,8 @@ from link_sync import Service, exchange_for, identity
 from link_view import detail_text, duration, elapsed, phase, tone, transfer_label
 from link_wire import broken_link
 from paperbridge import save, sha
+from update_install import run_helper
+from update_ui import UpdatePanel
 from version import VERSION
 
 NAVY = "#173448"
@@ -26,7 +28,7 @@ MUTED = "#496475"
 
 
 class Window:
-    def __init__(self, w, home):
+    def __init__(self, w, home, *, enable_updates=False):
         self.w = w
         self.home = home
         self.worker = None
@@ -86,6 +88,10 @@ class Window:
         tk.Label(head, text="   " + VERSION, bg=NAVY, fg="#BFD5DF", font=("Segoe UI", 10)).pack(
             side="left"
         )
+        if enable_updates:
+            self.updates = UpdatePanel(
+                w, head, "PaperBridge-Link", lambda: self.worker is not None or self.closing
+            )
         tk.Label(head, textvariable=self.status, bg=NAVY, fg="#AFEADC").pack(side="right")
         body = ttk.Frame(w, padding=(22, 12))
         body.pack(fill="both", expand=True)
@@ -700,6 +706,10 @@ def selftest(w):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--apply-update"]:
+        sys.exit(run_helper("PaperBridge-Link"))
+    if sys.argv[1:] == ["--self-test"] and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION:
+        sys.exit(10)
     window = tk.Tk()
     if sys.argv[1:] == ["--self-test"]:
         window.withdraw()
@@ -710,5 +720,5 @@ if __name__ == "__main__":
         finally:
             window.destroy()
     else:
-        Window(window, app_folder())
+        Window(window, app_folder(), enable_updates=True)
         window.mainloop()
