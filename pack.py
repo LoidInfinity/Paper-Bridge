@@ -1,6 +1,7 @@
-"""Build portable Windows archives from explicit source and component allowlists."""
+"""Build both portable layouts from one Windows executable and explicit source allowlists."""
 
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -11,7 +12,62 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from version import VERSION
 
 BASE = Path(__file__).resolve().parent
-CORE = (
+SYNC_VERSION = "v2.2.0"
+SYNC_ZIP = BASE / "vendor" / f"syncthing-windows-amd64-{SYNC_VERSION}.zip"
+SYNC_ZIP_HASH = "b1d231de3656f3f0160f0cac88c6652da8e568827971a7b418b2c07de3184315"
+SYNC_EXE_HASH = "e844a794eb7698dd2b9e315117cb3bdf90f79bdd8126badb77d6dd0e1a047ce8"
+SYNC_EXE = "sync/syncthing.exe"
+SYNC_NOTICE = f"""Syncthing {SYNC_VERSION} for Windows amd64
+
+PaperBridge embeds the unmodified syncthing.exe. The compatibility package
+also includes a separate copy for the previous Link updater.
+License: Mozilla Public License 2.0 (see LICENSE.txt)
+Contributors: AUTHORS.txt
+Project: https://syncthing.net/
+Official release: https://github.com/syncthing/syncthing/releases/tag/{SYNC_VERSION}
+Binary: https://github.com/syncthing/syncthing/releases/download/{SYNC_VERSION}/{SYNC_ZIP.name}
+Source: https://github.com/syncthing/syncthing/tree/{SYNC_VERSION}
+Source archive: https://github.com/syncthing/syncthing/archive/refs/tags/{SYNC_VERSION}.zip
+
+For rebuilding, run fetch-sync.ps1 in the source directory.
+SHA-256
+{SYNC_ZIP_HASH}  {SYNC_ZIP.name}
+{SYNC_EXE_HASH}  {SYNC_EXE}
+"""
+SOURCES = (
+    "desktop.py",
+    "unified.py",
+    "handoff.py",
+    "test_unified.py",
+    "test_handoff.py",
+    "test_upgrade.py",
+    "test_screening.py",
+    "test_paperbridge.py",
+    "build.ps1",
+    "release_check.py",
+    "START_HERE.txt",
+    "LINK_GUIDE.txt",
+    "sample.txt",
+    "offline-demo.csv",
+    "link_core.py",
+    "link_details.py",
+    "link_view.py",
+    "link_payload.py",
+    "link_key.py",
+    "link_wire.py",
+    "link_sync.py",
+    "link_desktop.py",
+    "link_cli.py",
+    "test_link_core.py",
+    "test_link_details.py",
+    "test_link_receipts.py",
+    "test_link_payload.py",
+    "test_link_key.py",
+    "test_link_sync.py",
+    "fetch-sync.ps1",
+    "build-link.ps1",
+    "pack_link.py",
+    "link-requirements.txt",
     "version.py",
     "updates.py",
     "update_install.py",
@@ -28,6 +84,9 @@ CORE = (
     "pack.py",
 )
 REQUIRED = (
+    "cryptography",
+    "cffi",
+    "pycparser",
     "openpyxl",
     "et_xmlfile",
     "beautifulsoup4",
@@ -59,14 +118,41 @@ OPTIONAL = (
 )
 
 
-def licenses(z, extra_deps, extra_components):
+def syncthing_files():
+    """Check the exact bytes before opening the ZIP. Never read an unpacked sync directory."""
+    if not SYNC_ZIP.is_file() or SYNC_ZIP.resolve() != SYNC_ZIP:
+        raise ValueError(f"Missing or redirected Syncthing release: {SYNC_ZIP.name}")
+    data = SYNC_ZIP.read_bytes()
+    if hashlib.sha256(data).hexdigest() != SYNC_ZIP_HASH:
+        raise ValueError("Unexpected Syncthing release SHA-256")
+    files = {}
+    with ZipFile(io.BytesIO(data)) as source:
+        for member in source.infolist():
+            if member.is_dir():
+                continue
+            root, _, rel = member.filename.partition("/")
+            if (
+                root != SYNC_ZIP.stem
+                or "\\" in rel
+                or ":" in rel
+                or any(p in ("", ".", "..") for p in rel.split("/"))
+                or "sync/" + rel in files
+            ):
+                raise ValueError("Unexpected path in Syncthing release")
+            files["sync/" + rel] = source.read(member)
+    if hashlib.sha256(files[SYNC_EXE]).hexdigest() != SYNC_EXE_HASH:
+        raise ValueError("Unexpected Syncthing binary SHA-256")
+    return files
+
+
+def licenses(z):
     components = [
         "Build environment and runtime components",
         "PaperBridge " + VERSION,
         "Python " + sys.version.split()[0],
-        *extra_components,
+        f"Syncthing {SYNC_VERSION} (see Syncthing/UPSTREAM.txt)",
     ]
-    for name in REQUIRED + extra_deps + OPTIONAL:
+    for name in REQUIRED + OPTIONAL:
         try:
             dist = distribution(name)
         except PackageNotFoundError:
@@ -103,20 +189,21 @@ def self_test(exe):
     ).encode("ascii")
 
 
-def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_components=()):
-    exe = BASE / "release" / (name + ".exe")
+def build_archive(name, docs, extras):
+    exe = BASE / "release" / "PaperBridge.exe"
+    entry = name + ".exe"
     dest = BASE / f"{name}-{VERSION}-Windows-x64.zip"
-    shared = ("LICENSE", "README.md", *docs)
-    files = {exe.name: exe}
-    files.update({doc: BASE / doc for doc in shared})
-    files.update({"source/" + f: BASE / f for f in CORE + sources + shared})
+    shared = ("LICENSE", "README.md")
+    files = {entry: exe}
+    files.update({doc: BASE / doc for doc in shared + docs})
+    files.update({"source/" + f: BASE / f for f in SOURCES + shared})
     for p in files.values():
         if p.is_symlink() or not p.is_file() or p.resolve() != p:
             raise ValueError(f"Missing or redirected build input: {p.name}")
     binary_hash = hashlib.sha256(exe.read_bytes()).hexdigest()
-    extra_files = dict(extras or {})
+    extra_files = dict(extras)
     extra_files["self-test.cmd"] = self_test(name)
-    extra_files["SHA256.txt"] = f"{binary_hash}  {exe.name}\n".encode("ascii")
+    extra_files["SHA256.txt"] = f"{binary_hash}  {entry}\n".encode("ascii")
 
     with tempfile.TemporaryDirectory(dir=BASE) as temp:
         archive = Path(temp) / dest.name
@@ -125,7 +212,7 @@ def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_comp
                 z.write(path, key)
             for key, data in extra_files.items():
                 z.writestr(key, data)
-            licenses(z, extra_deps, extra_components)
+            licenses(z)
         with ZipFile(archive, "a", compression=ZIP_DEFLATED) as z:
             manifest = {
                 "format": 1,
@@ -145,11 +232,11 @@ def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_comp
                 raise ValueError("Unexpected package contents")
             if (
                 z.testzip()
-                or hashlib.sha256(z.read(exe.name)).hexdigest() != binary_hash
+                or hashlib.sha256(z.read(entry)).hexdigest() != binary_hash
                 or any(z.read(key) != data for key, data in extra_files.items())
             ):
                 raise ValueError("Archive integrity check failed")
-            for part in extra_deps:
+            for part in ("cryptography", "cffi", "pycparser", "Syncthing"):
                 if not any(n.startswith("licenses/" + part + "/") for n in names):
                     raise ValueError(f"Missing notices for {part}")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -160,9 +247,20 @@ def build_archive(name, docs, sources, *, extras=None, extra_deps=(), extra_comp
     print(len(names), dest, dest.stat().st_size, digest)
 
 
+def main():
+    sync = syncthing_files()
+    notices = {
+        "licenses/Syncthing/UPSTREAM.txt": SYNC_NOTICE.encode("utf-8"),
+        **{
+            "licenses/Syncthing/" + name: sync["sync/" + name]
+            for name in ("LICENSE.txt", "AUTHORS.txt", "README.txt")
+        },
+    }
+    # Preserve the two rc.2 manifest allowlists. Each old updater validates its own
+    # entrypoint name and top-level files before it will run the new application.
+    build_archive("PaperBridge", ("sample.txt", "offline-demo.csv", "START_HERE.txt"), notices)
+    build_archive("PaperBridge-Link", ("LINK_GUIDE.txt",), {**notices, **sync})
+
+
 if __name__ == "__main__":
-    build_archive(
-        "PaperBridge",
-        ("sample.txt", "offline-demo.csv", "START_HERE.txt"),
-        ("desktop.py", "test_upgrade.py", "test_screening.py", "test_paperbridge.py", "build.ps1"),
-    )
+    main()

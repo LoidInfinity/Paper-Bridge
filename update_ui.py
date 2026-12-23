@@ -257,16 +257,11 @@ class UpdatePanel:
         if not release or self.running or not getattr(sys, "frozen", False):
             return
         if self.busy():
-            self.status.set(
-                "请先停止文献桥并等它完全停止，再安装更新。"
-                if self.product == "PaperBridge-Link"
-                else "请等待当前任务或浏览器接管结束后再更新。"
-            )
+            self.status.set("请先结束本地任务和浏览器接管，并等文献桥完全停止后再安装。")
             return
         if not messagebox.askokcancel(
             "安装更新",
-            f"更新 {self.product} 到 {release.version}？\n\n校验成功后程序会自动退出并重启。请先保存未提交的输入。"
-            + ("\n重启后需手动启动通道。" if self.product == "PaperBridge-Link" else ""),
+            f"更新 PaperBridge 到 {release.version}？\n\n校验成功后程序会自动退出并重启。请先保存未提交的输入。重启后如需使用文献桥，请手动启动通道。",
             parent=self.panel,
         ):
             return

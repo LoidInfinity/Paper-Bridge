@@ -10,15 +10,13 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from link_cli import app_folder, configure, connect, settings
+from link_cli import configure, connect, settings
 from link_core import folder_of
 from link_key import new_code
 from link_sync import Service, exchange_for, identity
 from link_view import detail_text, duration, elapsed, phase, tone, transfer_label
 from link_wire import broken_link
 from paperbridge import save, sha
-from update_install import run_helper
-from update_ui import UpdatePanel
 from version import VERSION
 
 NAVY = "#173448"
@@ -28,7 +26,8 @@ MUTED = "#496475"
 
 
 class Window:
-    def __init__(self, w, home, *, enable_updates=False):
+    def __init__(self, w, home, *, workspace=None):
+        self.workspace = workspace
         self.w = w
         self.home = home
         self.worker = None
@@ -66,33 +65,30 @@ class Window:
                 self.oa.set(cfg["oa"])
         except (OSError, ValueError, RuntimeError, KeyError):
             self.activity.set("本机未能读取原配对信息，请重新填写并保存。")
-        w.title(f"PaperBridge Link {VERSION}   /   校内文献桥")
-        w.geometry("1090x790")
-        w.minsize(900, 675)
-        w.configure(bg=PAPER)
-        w.option_add("*Font", ("Microsoft YaHei UI", 10))
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(".", background=PAPER, foreground=NAVY, font=("Microsoft YaHei UI", 10))
-        style.configure("TButton", background="#FFFFFF", padding=(10, 5))
-        style.configure("Run.TButton", background=TEAL, foreground="white")
-        style.map("Run.TButton", background=[("disabled", "#ADBFBC"), ("active", "#005A51")])
-        style.configure("Treeview", background="white", fieldbackground="white", rowheight=32)
-        style.configure("Treeview.Heading", background="#E1EBEF", padding=6)
-        style.map("Treeview", background=[("selected", "#CDEBE4")], foreground=[("selected", NAVY)])
-        head = tk.Frame(w, bg=NAVY, padx=22, pady=12)
-        head.pack(fill="x")
-        tk.Label(
-            head, text="PaperBridge   /   Link", font=("Segoe UI", 18, "bold"), bg=NAVY, fg="white"
-        ).pack(side="left")
-        tk.Label(head, text="   " + VERSION, bg=NAVY, fg="#BFD5DF", font=("Segoe UI", 10)).pack(
-            side="left"
-        )
-        if enable_updates:
-            self.updates = UpdatePanel(
-                w, head, "PaperBridge-Link", lambda: self.worker is not None or self.closing
+        if workspace is None:
+            w.title(f"PaperBridge Link {VERSION}   /   校内文献桥")
+            w.geometry("1090x790")
+            w.minsize(900, 675)
+            w.configure(bg=PAPER)
+            w.option_add("*Font", ("Microsoft YaHei UI", 10))
+            style = ttk.Style()
+            style.theme_use("clam")
+            style.configure(".", background=PAPER, foreground=NAVY, font=("Microsoft YaHei UI", 10))
+            style.configure("TButton", background="#FFFFFF", padding=(10, 5))
+            style.configure("Run.TButton", background=TEAL, foreground="white")
+            style.map("Run.TButton", background=[("disabled", "#ADBFBC"), ("active", "#005A51")])
+            style.configure("Treeview", background="white", fieldbackground="white", rowheight=32)
+            style.configure("Treeview.Heading", background="#E1EBEF", padding=6)
+            style.map("Treeview", background=[("selected", "#CDEBE4")], foreground=[("selected", NAVY)])
+            head = tk.Frame(w, bg=NAVY, padx=22, pady=12)
+            head.pack(fill="x")
+            tk.Label(
+                head, text="PaperBridge   /   Link", font=("Segoe UI", 18, "bold"), bg=NAVY, fg="white"
+            ).pack(side="left")
+            tk.Label(head, text="   " + VERSION, bg=NAVY, fg="#BFD5DF", font=("Segoe UI", 10)).pack(
+                side="left"
             )
-        tk.Label(head, textvariable=self.status, bg=NAVY, fg="#AFEADC").pack(side="right")
+            tk.Label(head, textvariable=self.status, bg=NAVY, fg="#AFEADC").pack(side="right")
         body = ttk.Frame(w, padding=(22, 12))
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
@@ -165,6 +161,11 @@ class Window:
             self.client, text="提交任务", style="Run.TButton", command=lambda: self.enqueue("send")
         )
         self.send.grid(row=1, column=1, sticky="ew", padx=(10, 0))
+        if workspace:
+            self.screen_received = ttk.Button(
+                self.client, text="筛查所选收件", command=workspace.scan_receipt
+            )
+            self.screen_received.grid(row=0, column=2, rowspan=2, padx=(8, 0), sticky="nsew")
         self.campus = row(2)
         for text, flag in [
             ("允许回传已授权的 PDF、附件和源数据", self.share),
@@ -175,6 +176,10 @@ class Window:
             self.control.append(c)
         self.again = ttk.Button(self.campus, text="补发所选结果", command=lambda: self.enqueue("again"))
         self.again.pack(side="right")
+        if workspace:
+            ttk.Button(self.campus, text="本地处理所选", command=workspace.handle_campus).pack(
+                side="right", padx=5
+            )
         tools = row(3)
         ttk.Label(tools, textvariable=self.count, font=("Microsoft YaHei UI", 10, "bold")).pack(
             side="left"
@@ -251,9 +256,12 @@ class Window:
         self.mode.trace_add("write", lambda *_: self.redraw())
         self.search.trace_add("write", lambda *_: self.redraw())
         self.previous = ""
+        if workspace:
+            self.local.setdefault("campus", str(workspace.local.root))
         self.switch()
         self.active(False)
-        w.protocol("WM_DELETE_WINDOW", self.close)
+        if workspace is None:
+            w.protocol("WM_DELETE_WINDOW", self.close)
         w.after(180, self.poll)
 
     def toggle_panel(self):
@@ -278,7 +286,7 @@ class Window:
             text=(
                 "先在发起端生成一次配对码，通过单独的私密渠道给校内端。启动后先测试连通，再输入 DOI 或 Nature 指定附件链接，每行一条。"
                 if client
-                else "选择校内端的本地文献库，填入发起端配对码。取消文件回传后仅发清单。请勿让两个程序同时写入文献库。"
+                else "选择校内端的本地文献库，填入发起端配对码。取消文件回传后仅发清单。在同一库中手动导入前，请先停止文献桥。"
             )
         )
         self.table.delete(*self.table.get_children())
@@ -293,7 +301,7 @@ class Window:
             return messagebox.showerror("设备身份", str(exc))
         d = tk.Toplevel(self.w)
         d.title("双机配对  /  Syncthing")
-        d.transient(self.w)
+        d.transient(self.w.winfo_toplevel())
         d.configure(bg=PAPER)
         d.resizable(False, False)
         body = ttk.Frame(d, padding=22)
@@ -405,6 +413,8 @@ class Window:
             oa=self.role.get() == "campus" and self.oa.get(),
             peer=self.peer,
         )
+        if self.worker or (self.workspace and not self.workspace.allow_bridge(cfg)):
+            return
         if cfg["share"] and not messagebox.askyesno(
             "文件回传",
             "将自动回传本通道所请求论文的已核验正文和附件。请确认两端均由本人控制且许可允许传输。继续吗？",
@@ -706,19 +716,14 @@ def selftest(w):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--apply-update"]:
-        sys.exit(run_helper("PaperBridge-Link"))
-    if sys.argv[1:] == ["--self-test"] and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION:
-        sys.exit(10)
-    window = tk.Tk()
     if sys.argv[1:] == ["--self-test"]:
+        window = tk.Tk()
         window.withdraw()
         try:
             selftest(window)
-        except Exception:
-            sys.exit(3)
         finally:
             window.destroy()
     else:
-        Window(window, app_folder(), enable_updates=True)
-        window.mainloop()
+        from desktop import main
+
+        main(initial="bridge")

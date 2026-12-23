@@ -14,8 +14,8 @@ from urllib.parse import urlsplit
 from paperbridge import LIB, STATUS, VERSION, Collector, record
 from screening import batch_files, publish
 from sources import clean_url, doi_url
+from unified import Workspace, product_name, smoke_test
 from update_install import run_helper
-from update_ui import UpdatePanel
 
 NAVY = "#152E40"
 TEAL = "#006D64"
@@ -144,7 +144,8 @@ def task_details(row):
 
 
 class Desk:
-    def __init__(self, w, root=LIB, *, enable_updates=False):
+    def __init__(self, w, root=LIB, *, workspace=None):
+        self.workspace = workspace
         self.w = w
         self.root = root
         self.results = {}
@@ -153,9 +154,10 @@ class Desk:
         self.opened = {}
         self.stop = threading.Event()
         self.mail = queue.Queue()
-        w.title(f"PaperBridge {VERSION}   /   本地论文库")
-        w.geometry("1020x750")
-        w.minsize(850, 660)
+        if workspace is None:
+            w.title(f"PaperBridge {VERSION}   /   本地论文库")
+            w.geometry("1020x750")
+            w.minsize(850, 660)
         w.configure(bg=PAPER)
         w.option_add("*Font", (FONT, 10))
         st = ttk.Style()
@@ -195,18 +197,17 @@ class Desk:
         )
         st.map("Treeview", background=[("selected", "#D7EEEC")], foreground=[("selected", NAVY)])
         st.configure("TProgressbar", background=TEAL, troughcolor="#DCE7EB", borderwidth=0)
-        head = tk.Frame(w, bg=NAVY, padx=24, pady=13)
-        head.pack(fill="x")
-        tk.Label(head, text="PaperBridge", font=("Segoe UI", 18, "bold"), fg="white", bg=NAVY).pack(
-            side="left"
-        )
-        tk.Label(head, text="   /   本地文献获取    " + VERSION, fg="#ABCFD4", bg=NAVY).pack(
-            side="left", pady=6
-        )
         self.count = tk.StringVar(value="就绪")
-        if enable_updates:
-            self.updates = UpdatePanel(w, head, "PaperBridge", lambda: self.busy or bool(self.waiting))
-        tk.Label(head, textvariable=self.count, fg="white", bg=NAVY).pack(side="right")
+        if workspace is None:
+            head = tk.Frame(w, bg=NAVY, padx=24, pady=13)
+            head.pack(fill="x")
+            tk.Label(head, text="PaperBridge", font=("Segoe UI", 18, "bold"), fg="white", bg=NAVY).pack(
+                side="left"
+            )
+            tk.Label(head, text="   /   本地文献获取    " + VERSION, fg="#ABCFD4", bg=NAVY).pack(
+                side="left", pady=6
+            )
+            tk.Label(head, textvariable=self.count, fg="white", bg=NAVY).pack(side="right")
         body = ttk.Frame(w, padding=(22, 15, 22, 14))
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
@@ -220,6 +221,9 @@ class Desk:
         top = row(0, (0, 7))
         ttk.Label(top, text="待获取论文", font=(FONT, 12, "bold")).pack(side="left")
         ttk.Label(top, text="    每行一个 DOI、文章链接或完整题名", foreground=MUTED).pack(side="left")
+        if workspace:
+            self.to_bridge = ttk.Button(top, text="转到文献桥", command=workspace.stage_input)
+            self.to_bridge.pack(side="right", padx=(7, 0))
         ttk.Button(top, text="导入 TXT", command=self.load).pack(side="right")
         ttk.Button(top, text="清空输入", command=lambda: self.input.delete("1.0", "end")).pack(
             side="right", padx=6
@@ -312,6 +316,9 @@ class Desk:
         self.extra.pack(side="left")
         ttk.Button(ops, text="附件清单", command=self.manifest).pack(side="left", padx=5)
         ttk.Button(ops, text="打开论文目录", command=self.open_dir).pack(side="left")
+        if workspace:
+            self.transfer = ttk.Button(ops, text="转交所选", command=workspace.stage_selected)
+            self.transfer.pack(side="left", padx=5)
         self.location = ttk.Button(ops, text="保存位置", command=self.choose)
         self.location.pack(side="right")
         ttk.Button(ops, text="打开文献库", command=lambda: self.show(self.root)).pack(
@@ -355,8 +362,9 @@ class Desk:
             "同一主机请求间隔至少 4 秒。遇到验证后可选中任务并点击“浏览器接管”，由您在普通浏览器中完成验证。"
         )
         w.after(100, self.poll)
-        w.protocol("WM_DELETE_WINDOW", self.close)
-        w.bind("<Control-Return>", lambda e: self.launch())
+        if workspace is None:
+            w.protocol("WM_DELETE_WINDOW", self.close)
+            w.bind("<Control-Return>", lambda e: self.launch())
 
     def update_path(self):
         self.dest.set("保存到  " + str(self.root))
@@ -409,7 +417,12 @@ class Desk:
         ):
             self.show(self.root / r["folder"])
 
+    def writable(self):
+        return not self.busy and (self.workspace is None or self.workspace.allow_local())
+
     def browser(self):
+        if not self.writable():
+            return
         r = self.current()
         if not r:
             return
@@ -507,7 +520,7 @@ class Desk:
             self.say("旧记录暂无清单。勾选“复查附件”并再次提交该条目。")
 
     def screen(self, batch):
-        if self.busy:
+        if not self.writable():
             return
         if batch:
             paths = batch_files(self.results.values(), self.root)
@@ -522,6 +535,12 @@ class Desk:
             )
             if not paths:
                 return
+        self.scan(lambda: paths)
+
+    def scan(self, resolve_paths):
+        """Validate the selected receipt off the UI thread before opening its tables."""
+        if not self.writable():
+            return
         self.lock(True)
         self.stop.clear()
         self.count.set("只读筛查中")
@@ -529,6 +548,7 @@ class Desk:
 
         def work():
             try:
+                paths = resolve_paths()
                 path = publish(paths, self.root, self.stop.is_set, lambda s: self.mail.put(("log", s)))
                 self.mail.put(("report", path))
             except InterruptedError:
@@ -541,6 +561,8 @@ class Desk:
         threading.Thread(target=work, daemon=True).start()
 
     def import_extra(self):
+        if not self.writable():
+            return
         r = self.current()
         if not r or not r.get("folder"):
             return
@@ -580,9 +602,13 @@ class Desk:
     def choose(self):
         f = filedialog.askdirectory()
         if f:
+            if self.workspace and not self.workspace.allow_library(Path(f)):
+                return
             self.root = Path(f)
             self.reset()
             self.update_path()
+            if self.workspace:
+                self.workspace.remember()
 
     def reset(self):
         self.results.clear()
@@ -605,7 +631,8 @@ class Desk:
             self.reset()
             for r in rows:
                 if r.get("folder"):
-                    r = record(self.folder(r) / "metadata.json") or r
+                    scope = r.get("requested_target", r.get("target", ""))
+                    r = dict(record(self.folder(r) / "metadata.json") or r, requested_target=scope)
                 self.add(r)
             self.summary()
         except (ValueError, OSError, TypeError, KeyError):
@@ -633,6 +660,8 @@ class Desk:
         self.copy.configure(text="已复制诊断")
 
     def add(self, r, key=None):
+        if key and key in self.results and "requested_target" in self.results[key]:
+            r = dict(r, requested_target=self.results[key]["requested_target"])
         m = r.get("main", {})
         vals = (
             STATUS[r["state"]],
@@ -682,7 +711,7 @@ class Desk:
         self.count.set("等待当前请求结束…")
 
     def launch(self, manual=None):
-        if self.busy:
+        if not self.writable():
             return
         if manual:
             items, file, key = manual
@@ -771,9 +800,10 @@ class Desk:
             self.w.destroy()
 
 
-if __name__ == "__main__":
+def main(initial=None):
+    product = product_name()
     if sys.argv[1:] == ["--apply-update"]:
-        sys.exit(run_helper("PaperBridge"))
+        sys.exit(run_helper(product))
     if sys.argv[1:] == ["--self-test"] and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION:
         sys.exit(10)
 
@@ -848,7 +878,13 @@ if __name__ == "__main__":
             doc = pdfium.PdfDocument(str(Path(location) / "test.pdf"))
             assert len(doc) == 1
             doc.close()
+            if not online:
+                smoke_test(win, Desk, Path(location))
             win.destroy()
     else:
-        Desk(win, enable_updates=True)
+        Workspace(win, Desk, product=product, initial=initial)
         win.mainloop()
+
+
+if __name__ == "__main__":
+    main()

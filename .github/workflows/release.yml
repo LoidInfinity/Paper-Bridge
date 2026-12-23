@@ -2,8 +2,8 @@ name: Publish Windows release
 
 on:
   push:
-    tags: ['[0-9]*', 'v[0-9]*']
-  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.2
+    tags: ['[0-9]*']
+  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.3
   workflow_dispatch:
 
 concurrency:
@@ -23,18 +23,30 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     outputs:
-      commit: ${{ steps.repo.outputs.commit }}
+      commit: ${{ steps.checked.outputs.commit }}
       artifact: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - name: Require an existing tag
         run: |
-          if ($env:GITHUB_REF_TYPE -ne 'tag') { throw 'Select the release tag, not a branch.' }
+          if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -notmatch '^[0-9]') {
+            throw 'Select a numeric version tag such as 0.1.0-rc.3.'
+          }
 
       # This project uses SHA-256 Git object IDs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: repo
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
+      - name: Verify the tagged commit for lightweight and annotated tags
+        id: checked
+        run: |
+          $head = git rev-parse --verify HEAD
+          $tagObject = git rev-parse --verify "$env:GITHUB_REF"
+          $commit = git rev-parse --verify "$($env:GITHUB_REF)^{commit}"
+          if (!$head -or !$tagObject -or $head -ne $commit -or $env:GITHUB_SHA -notin @($tagObject, $head)) {
+            throw 'Release tag no longer matches the triggering revision.'
+          }
+          "commit=$head" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -43,27 +55,23 @@ jobs:
       - name: Match the tag to version.py
         run: python release_check.py "$env:GITHUB_REF_NAME"
       - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check --no-input -r link-requirements.txt
+        run: python -m pip install --disable-pip-version-check --no-input -r requirements.txt
       - name: Verify pinned Syncthing
         run: .\fetch-sync.ps1
       - name: Run unit and local loopback tests
         env:
           PBL_LOOPBACK_TEST: '1'
         run: python -m unittest discover -v
-      - name: Build PaperBridge
+      - name: Build the unified app once and package both upgrade paths
         run: |
           .\build.ps1
           python pack.py
-      - name: Build PaperBridge Link
-        run: |
-          .\build-link.ps1
-          python pack_link.py
-      - name: Verify both packages and run the extracted programs' offline tests
+      - name: Compare executable bytes and verify both upgrade paths offline
         id: tested
         run: |
           python release_check.py "$env:GITHUB_REF_NAME" --packages
           if ($LASTEXITCODE -ne 0) { throw 'Release verification failed' }
-          "version=$($env:GITHUB_REF_NAME -creplace '^v', '')" >> $env:GITHUB_OUTPUT
+          "version=$env:GITHUB_REF_NAME" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: archive
         with:
@@ -100,8 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          version="${tag#v}"
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')
           [[ -n "$TESTED_COMMIT" && "$TESTED_COMMIT" == "$commit" ]] || { echo "Tag changed after checkout"; exit 1; }
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
@@ -110,16 +117,18 @@ jobs:
           fi
           files=()
           for product in PaperBridge PaperBridge-Link; do
-            zip="$product-$version-Windows-x64.zip"
+            zip="$product-$tag-Windows-x64.zip"
             [[ -f "$zip" && -f "$zip.sha256" ]]
             sha256sum "$zip" | diff - "$zip.sha256"
             files+=("$zip" "$zip.sha256")
           done
           flags=()
-          if [[ "$version" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-          notes='Windows x64 用户请按需下载 PaperBridge 本地版或 PaperBridge-Link 文献桥的 ZIP 和对应的 .sha256 文件。
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          notes="**Windows x64 用户只需下载 PaperBridge-$tag-Windows-x64.zip**，即可在同一个程序中使用本地文献库和双机文献桥。可用同名 .sha256 文件校验下载内容。
 
-          从 0.1.0-rc.1 及更早版本升级时需要手动操作一次。请先退出旧程序，将新版 ZIP 完整解压到单独的可写目录。保留原文献库和本机设置，启动后沿用原来的目录。文献桥的发起端和校内端都需要升级。此后可在程序内检查并安装更新。'
+          PaperBridge-Link 兼容包供旧版文献桥原地自动升级，内含相同的完整程序，无需另行下载。0.1.0-rc.2 的两个旧版程序均可在程序内更新，升级后保留原文献库和本机配对设置。
+
+          从 0.1.0-rc.1 及更早版本升级时，请退出旧程序，将标准组合包完整解压到单独的可写目录，启动后沿用原来的文献库。"
           # gh creates a draft, uploads every asset, then publishes. Never edit or replace a release.
           gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "PaperBridge $version" --notes "$notes" --generate-notes "${flags[@]}"
+            --title "PaperBridge $tag" --notes "$notes" --generate-notes "${flags[@]}"

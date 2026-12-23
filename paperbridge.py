@@ -563,6 +563,11 @@ class Collector:
                         "state": code if code in STATUS else "error",
                         "reason": str(e) if isinstance(e, Problem) else type(e).__name__,
                     }
+                # A single paper folder may be reused for several different attachment requests.
+                # Preserve the scope of this batch row, not the most recent cached attachment.
+                fragment = item.partition("#")[2].upper()
+                target = fragment if re.fullmatch("MOESM[1-9][0-9]{0,3}", fragment) else None
+                r = dict(r, requested_target=target if "#" in item else "")
                 results.append(r)
                 write_json(runfile, results)
                 callback(r)

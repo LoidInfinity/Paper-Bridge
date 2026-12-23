@@ -23,15 +23,17 @@ DEVICE = re.compile(r"[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}")
 
 
 def binary():
-    frozen = getattr(sys, "frozen", False)
-    root = Path(sys.executable if frozen else __file__).resolve().parent
-    tool = root / "sync" / "syncthing.exe"
-    if not frozen:
+    if getattr(sys, "frozen", False):
+        # Both executable names carry the same pinned tool in the PyInstaller bundle.
+        root = Path(sys._MEIPASS).resolve()
+        tool = root / "sync" / "syncthing.exe"
+    else:
+        root = Path(__file__).resolve().parent
         tool = root / "vendor" / "syncthing-windows-amd64-v2.2.0" / "syncthing.exe"
         if not tool.exists():
             tool = root.parent / "sync" / "syncthing.exe"
-    if not tool.is_file() or broken_link(tool):
-        raise ValueError("缺少同步程序，请完整解压官方组件与文献桥")
+    if not tool.is_file() or broken_link(tool) or broken_link(tool.parent):
+        raise ValueError("缺少同步组件，请重新解压 PaperBridge。源码运行时请先执行 fetch-sync.ps1。")
     with tool.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != BIN_SHA:
             raise ValueError("同步程序校验失败，请重新解压")

@@ -1,11 +1,13 @@
-"""Validate a tag and optionally smoke-test the exact two archives used by the updater."""
+"""Validate the release tag and both update packages for the unified Windows app."""
 
 import argparse
+import filecmp
+import os
 import subprocess
 import tempfile
 from pathlib import Path
 
-from update_install import PRODUCTS, _unpack
+from update_install import _unpack
 from updates import version_key
 from version import VERSION
 
@@ -13,22 +15,29 @@ from version import VERSION
 def check_tag(tag):
     # GitHub normalizes some asset filename characters, including '+' in build metadata.
     version_key(tag)
-    if tag.removeprefix("v") != VERSION or "+" in tag or VERSION.startswith("v"):
-        raise ValueError(f"Expected a release tag matching {VERSION} without build metadata")
+    if tag != VERSION or tag.startswith("v") or "+" in tag:
+        raise ValueError(f"Expected release tag {VERSION} without prefix or build metadata")
 
 
 def check_packages(root):
-    for product in PRODUCTS:
-        archive = root / f"{product}-{VERSION}-Windows-x64.zip"
-        checksum = archive.with_suffix(".zip.sha256").read_text("ascii")
-        digest = checksum[:64]
-        if checksum != f"{digest}  {archive.name}\n":
-            raise ValueError(f"Unexpected checksum format for {archive.name}")
-        with tempfile.TemporaryDirectory(prefix="PaperBridge test ") as temp:
-            stage = Path(temp).resolve()
+    with tempfile.TemporaryDirectory(prefix="PaperBridge test ") as temp:
+        executables = []
+        for product in ("PaperBridge", "PaperBridge-Link"):
+            archive = root / f"{product}-{VERSION}-Windows-x64.zip"
+            checksum = archive.with_suffix(".zip.sha256").read_text("ascii")
+            digest = checksum[:64]
+            if checksum != f"{digest}  {archive.name}\n":
+                raise ValueError(f"Unexpected checksum format for {archive.name}")
+            stage = Path(temp).resolve() / product
+            stage.mkdir()
             _unpack(archive, stage, product, VERSION, digest)
-            subprocess.run([stage / f"{product}.exe", "--self-test"], cwd=stage, timeout=180, check=True)
-        print(f"Verified {archive.name}")
+            executables.append(stage / f"{product}.exe")
+        if not filecmp.cmp(*executables, shallow=False):
+            raise ValueError("The Link compatibility package uses a different executable")
+        env = {**os.environ, "PAPERBRIDGE_EXPECT_VERSION": VERSION}
+        for exe in executables:
+            subprocess.run([exe, "--self-test"], cwd=exe.parent, env=env, timeout=180, check=True)
+            print(f"Verified {exe.name} {VERSION}")
 
 
 if __name__ == "__main__":

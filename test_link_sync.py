@@ -1,6 +1,7 @@
 """Syncthing tests. Set PBL_LOOPBACK_TEST=1 to run the optional two-process test on localhost."""
 
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -21,6 +22,28 @@ from paperbridge import save, sha
 
 
 class PairTests(unittest.TestCase):
+    def test_frozen_binary_uses_the_bundle_and_checks_its_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bundled = root / "bundle" / "sync" / "syncthing.exe"
+            external = root / "sync" / "syncthing.exe"
+            data = b"synthetic sync tool"
+            save(bundled, data)
+            save(external, data)
+            with (
+                patch.object(sys, "frozen", True, create=True),
+                patch.object(sys, "_MEIPASS", str(bundled.parent.parent), create=True),
+                patch.object(sys, "executable", str(root / "PaperBridge-Link.exe")),
+                patch("link_sync.BIN_SHA", sha(data)),
+            ):
+                self.assertEqual(binary(), bundled)
+                bundled.write_bytes(b"corrupt")
+                with self.assertRaises(ValueError):
+                    binary()
+                bundled.unlink()
+                with self.assertRaises(ValueError):
+                    binary()
+
     def test_pinned_executable(self):
         root = Path(__file__).resolve().parent
         if not any(

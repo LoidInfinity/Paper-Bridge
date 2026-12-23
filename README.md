@@ -1,22 +1,28 @@
 # Paper-Bridge
 
-**0.1.0-rc.2 · Windows x64 · 中文界面**
+**0.1.0-rc.3 · Windows x64 · 中文界面**
 
-PaperBridge 按 DOI 查找并核对论文正文，单独保存补充材料和源数据。PaperBridge Link 在两台获准使用的电脑之间传递任务和结果。两者都可以独立运行。
+在[发布页](https://github.com/LoidInfinity/Paper-Bridge/releases/tag/0.1.0-rc.3)只需选择一个程序包 **`PaperBridge-0.1.0-rc.3-Windows-x64.zip`**。打开 `PaperBridge.exe`，在同一窗口切换“本地获取”和“文献桥”。只用本地功能时无需配对。需要双机传输时，在两台获准使用的电脑上分别解压同一份标准包即可。
 
 | 要做的事 | 使用入口 | 说明 |
 | --- | --- | --- |
-| 在当前电脑获取、导入论文，或离线筛查表格 | `desktop.py` | [本地版指南](START_HERE.txt) |
-| 从另一台电脑提交 DOI，查看校内处理和回传进度 | 两端都运行 `link_desktop.py` | [双机配对、补发与故障排查](LINK_GUIDE.txt) |
+| 获取、核对或导入正文和附件，离线筛查表格 | 本地获取 · `Ctrl+1` | [入门指南](START_HERE.txt) |
+| 向校内电脑提交任务，查看处理进度并收件 | 文献桥 · `Ctrl+2` | [双机配对、补发与故障排查](LINK_GUIDE.txt) |
 | 用脚本读取进度、文件清单和校验值 | 配对后运行 `link_cli.py status` | 返回 JSON，可能包含题名和本地路径 |
 
 ## 安装与更新
 
-从 [GitHub Releases](https://github.com/LoidInfinity/Paper-Bridge/releases) 下载对应的 Windows x64 便携包和同名 `.zip.sha256`。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对下载文件。将两个包分别完整解压到本人可写的独立目录，保留 `release.json` 和其余随包文件。
+从 [GitHub Releases](https://github.com/LoidInfinity/Paper-Bridge/releases) 下载标准包和同名 `.zip.sha256`。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对 ZIP。完整解压到本人可写的本地非共享目录，保留 `release.json` 和随包文件。可先运行 `self-test.cmd`。便携包内的两份指南均在 `source` 目录。
 
-**从 0.1.0-rc.1 或更早版本升级**需要手动换包一次。先停止旧程序，保留旧目录和文献库，分别解压新版。启动本地版后选择原有文献库。双机用户请在两台电脑上分别更新 Link，沿用原 Windows 用户和配对设置。
+| 现在使用的版本 | 升级方式 |
+| --- | --- |
+| 0.1.0-rc.2 本地版 | 在原程序点“检查更新”，选择“公测版”，确认“下载并更新”。重启后可以直接使用文献桥。 |
+| 0.1.0-rc.2 文献桥 | 先停止通道，再从旧程序更新。它会自动选择 `PaperBridge-Link` 兼容包，沿用 `PaperBridge-Link.exe` 文件名、原更新设置和配对记录。 |
+| 0.1.0-rc.1 及更早版本 | 退出旧程序，保留文献库和配置。手动完整解压标准包到新目录，使用原 Windows 用户启动并在“保存位置”选择原文献库。 |
 
-从 0.1.0-rc.2 开始，两个程序右上角都有“检查更新”。采用 [Reconnect 的发布方式](https://github.com/LoidInfinity/Reconnect)，每个程序独立检查并更新自己的便携包。
+两个 ZIP 内的主程序逐字节相同，都有完整的两个页面。兼容包保留旧文献桥所需的目录结构和更新身份，因此两个 ZIP 的校验值不同。每台电脑只需保留一个常用入口，无需同时安装、运行或合并两个包。请勿改名主程序。若原来有两套目录，请先确认文献库、收件和历史记录都在，再整理旧目录。
+
+右上角的“检查更新”采用 [Reconnect 的发布方式](https://github.com/LoidInfinity/Reconnect)。
 
 | 选项 | 行为 |
 | --- | --- |
@@ -27,8 +33,18 @@ PaperBridge 按 DOI 查找并核对论文正文，单独保存补充材料和源
 
 - 更新器从官方 GitHub Releases 读取版本、ZIP 和校验文件，核对下载大小、SHA-256、产品、版本及包内清单。校验值来自同一发布渠道，不能替代独立的软件签名。
 - 更新只替换便携包中的程序文件。若发现将被覆盖的文件有本地修改，安装会停止。文件替换或新版离线自检失败时尝试还原原文件，回退不完整时保留备份并提示。意外断电等情况请先保留原目录再手动解压恢复。
-- 两个程序的偏好和日志分别位于 `%LOCALAPPDATA%\PaperBridgeUpdates\PaperBridge` 和 `%LOCALAPPDATA%\PaperBridgeUpdates\PaperBridge-Link`。检查时不会上传文献、配对码或 Cookie。源码模式只检查和查看版本，请通过 Git 手动更新。
+- 更新偏好和日志位于 `%LOCALAPPDATA%\PaperBridgeUpdates` 下的 `PaperBridge` 子目录。旧文献桥原地升级后仍用 `PaperBridge-Link` 子目录。检查时不会上传文献、配对码或 Cookie。源码模式只检查和查看版本，请通过 Git 手动更新。
 - 文献桥不会向另一台电脑推送可执行文件。两台电脑各自从 GitHub 下载，只有本机用户确认后才会安装。
+
+## 在两个页面之间处理一篇论文
+
+**发起端转交。** 在“本地获取”点“转到文献桥”可转交输入框中的整批条目，或选中一条结果点“转交所选”。程序提取可识别的 DOI，保留 Nature 指定附件的 `#MOESM` 编号，与已有待提交内容合并去重。每批最多 25 项。**这一步只预填，不发送。** 核对后在“文献桥”启动通道，点“提交任务”才会发送。
+
+**发起端筛查。** 在“文献桥”选中已验收的任务，点“筛查所选收件”。程序切回本地，重新核对本次回执、清单、表格路径、大小和 SHA-256，通过后只读筛查 XLSX、CSV 或 TSV。报告保存在当前本地文献库的 `reviews` 中。仅收到清单、表格缺失或内容变更时，程序会提示原因。
+
+**校内端补发。** 选中已处理的任务，停止文献桥并等到“已停止”，再点“本地处理所选”。在原存档中核对正文，必要时用“浏览器接管”“导入正文”或“导入附件”。完成后回到“文献桥”，点“保存并启动”，重新选中原任务并确认“补发所选结果”。补发只读这篇论文的存档，不会再次请求出版商。
+
+切换页面不会停止任务。为避免同时写入同一位置，两个页面使用相同目录或互相包含的目录时，先结束正在使用该目录的任务或停止通道。
 
 ## 怎样读懂一次回传
 
@@ -44,16 +60,17 @@ PaperBridge 按 DOI 查找并核对论文正文，单独保存补充材料和源
 | 对方已签收 | 校内端已收到针对本次回执的确认。请另看正文和附件的获取结果。 |
 | 待检查 | 文件或回执未通过校验。等待同步完成，仍有问题时可从原存档补发。 |
 
-升级时先停止旧程序，再分别解压新版，沿用各自的 Windows 用户和本地目录。旧版仍可交换基础请求与结果。详细回执和签收需要双方更新，历史结果可从校内端补发。补发会另存为新版本。
+旧端仍可交换基础请求与结果。建议两端都更新以查看详细回执和签收。补发会另存一份新收件，保留之前收到的版本。
 
 ## 从源码运行
 
-在 Windows x64 上安装带 Tcl/Tk 的 Python 3.13。以下 PowerShell 命令在仓库根目录执行。仅使用本地版时，可用 `requirements.txt` 代替 `link-requirements.txt`。
+在 Windows x64 上安装带 Tcl/Tk 的 Python 3.13。在仓库根目录或便携包的 `source` 目录中打开 PowerShell。以下命令准备同一套依赖和同步组件，启动完整程序。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r link-requirements.txt
+python -m pip install -r requirements.txt
+.\fetch-sync.ps1
 python desktop.py
 ```
 
@@ -63,37 +80,28 @@ python desktop.py
 python -X utf8 paperbridge.py --screen offline-demo.csv
 ```
 
-双机模式先运行 `fetch-sync.ps1` 准备固定版本的 Syncthing，脚本核验官方 ZIP 和程序的 SHA-256。若已有原始压缩包，可放入 `vendor` 并加 `-Offline`。获准使用的现有双向共享盘也可用作交换目录，无需运行 Syncthing。
+首次执行 `fetch-sync.ps1` 会下载固定版本的 Syncthing，脚本核验官方 ZIP 和程序的 SHA-256。若已有原始压缩包，可放入 `vendor` 并加 `-Offline`。获准使用的现有双向共享盘也可用作交换目录，无需运行 Syncthing。
 
-```powershell
-.\fetch-sync.ps1
-python link_desktop.py
-```
-
-按[配对指南](LINK_GUIDE.txt)互换设备 ID 和配对码，启动两端后先点“测试连通”。任务收到“双向连通”后再提交论文。请勿让两个程序同时写入同一个文献库。
+按[配对指南](LINK_GUIDE.txt)互换设备 ID 和配对码，启动两端后先点“测试连通”。任务收到“双向连通”后再提交论文。
 
 ## 测试与打包
 
-先安装 `link-requirements.txt` 并准备同步组件。回环测试通过本机两个独立实例传输模拟文件，不依赖校内电脑。依赖本地论文样本的用例在全新检出时会跳过。
+沿用上面准备好的环境。回环测试通过本机两个独立实例传输模拟文件，不依赖校内电脑。依赖本地论文样本的用例在全新检出时会跳过。
 
 ```powershell
 $env:PBL_LOOPBACK_TEST = '1'
 python -X utf8 -m unittest -v
 python desktop.py --self-test
-python link_desktop.py --self-test
 .\build.ps1
 python pack.py
-.\build-link.ps1
-python pack_link.py
+python release_check.py 0.1.0-rc.3 --packages
 ```
 
-两个 ZIP 和各自的 `.sha256` 文件输出到项目根目录。完整解压后可运行 `self-test.cmd`。程序未做代码签名。
+一次构建生成一个主程序，打包脚本在项目根目录输出标准包、旧文献桥兼容包和各自的 `.sha256` 文件。最后一条命令校验这两份包、逐字节比对主程序，并在指定版本下分别执行自检。程序未做代码签名。
 
 ### 发布新版本
 
-更新 `version.py` 与指南，提交后推送与版本一致的标签，例如 `0.1.0-rc.2`（可加前缀 `v`）。[发布工作流](.github/workflows/release.yml) 会在 Windows 运行测试并构建两份 ZIP，按更新器规则解压校验并运行自检，最后将两个包和两份校验文件发布到同一个 Release。带先行版本后缀的标签生成预发行版。只有提交或标签、没有 Release 时，更新器无法分发新包。
-
-在打好两个包的本地仓库中可执行 `python release_check.py 0.1.0-rc.2 --packages` 验证这一步。
+更新 `version.py` 与指南，提交后推送与 `VERSION` 完全一致的标签，例如 `0.1.0-rc.3`。**标签以数字开头，不加 `v` 前缀。** [发布工作流](.github/workflows/release.yml) 会先在 Windows 测试、构建、校验两份包，再把四个文件发布到同一个 Release。带先行版本后缀的标签生成预发行版。手动重跑也须选择对应标签。更新器只分发已发布的 Release。
 
 ## 访问范围与隐私
 
