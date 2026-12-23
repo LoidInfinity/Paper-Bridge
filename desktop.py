@@ -82,11 +82,17 @@ def diagnostic(row):
     )
 
 
+def local_status(row):
+    if row.get("state") == "review" and row.get("candidates"):
+        return "已下载待核验"
+    return STATUS.get(row.get("state"), "未知")
+
+
 def next_step(row):
     saved, pending, links = attachment_counts(row)
     state = row.get("state")
     if state == "review":
-        return "打开论文目录核对候选 PDF 的题名、DOI 和页码，再导入确认无误的正文。"
+        return "打开论文目录核对候选 PDF。升级后可重新获取原 DOI，优先复核来源可确认的候选。"
     if state == "manual":
         return "使用“浏览器接管”检查访问权限。如遇验证，请等待页面加载，按需手动完成。"
     if state in ("input", "ambiguous"):
@@ -118,7 +124,7 @@ def task_details(row):
             source += " · " + domain
         lines.append(f"正文  {main.get('pages', '—')} 页 · {source} · {main.get('verified', '已核验')}")
     else:
-        lines.append(STATUS.get(row.get("state"), "未知") + "  " + row.get("reason", ""))
+        lines.append(local_status(row) + "  " + row.get("reason", ""))
     lines.extend(
         [
             f"附件  已保存 {saved}  待补取 {pending}  仅链接 {links}",
@@ -131,8 +137,8 @@ def task_details(row):
         lines.append("正文文件  " + main.get("file", "main.pdf"))
         if main.get("sha256"):
             lines.append("SHA-256  " + main["sha256"])
-    for f in row.get("candidates", []):
-        lines.append("待核对  " + f)
+    for f in dict.fromkeys(row.get("candidates", [])):
+        lines.append("候选 PDF  " + f)
     for f in row.get("supplements", []):
         lines.append(f"{f.get('file', '')}  {f.get('label', '')}")
     if row.get("availability"):
@@ -664,7 +670,7 @@ class Desk:
             r = dict(r, requested_target=self.results[key]["requested_target"])
         m = r.get("main", {})
         vals = (
-            STATUS[r["state"]],
+            local_status(r),
             r.get("title") or r["input"],
             m.get("pages", "—"),
             r.get("attachment_summary", str(len(r.get("supplements", [])))),

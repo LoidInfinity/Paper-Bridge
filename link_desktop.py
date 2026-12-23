@@ -14,7 +14,16 @@ from link_cli import configure, connect, settings
 from link_core import folder_of
 from link_key import new_code
 from link_sync import Service, exchange_for, identity
-from link_view import detail_text, duration, elapsed, phase, tone, transfer_label
+from link_view import (
+    detail_text,
+    duration,
+    elapsed,
+    file_count,
+    phase,
+    summary_text,
+    tone,
+    transfer_label,
+)
 from link_wire import broken_link
 from paperbridge import save, sha
 from version import VERSION
@@ -542,13 +551,11 @@ class Window:
                 q
                 and q
                 not in " ".join(
-                    [j["id"], j["item"], manifest.get("title", ""), j.get("summary", "")]
+                    [j["id"], j["item"], manifest.get("title", ""), summary_text(j), transfer_label(j)]
                 ).casefold()
             ):
                 continue
-            if mode == "已取得" and not (
-                j["stage"] == "done" and (j.get("transfer") or {}).get("total")
-            ):
+            if mode == "已取得" and not file_count(j):
                 continue
             if mode == "连通测试" and j["item"] != "ping":
                 continue
@@ -571,7 +578,7 @@ class Window:
                 phase(j, self.role.get()),
                 transfer_label(j),
                 duration(elapsed(j)),
-                j.get("issue") or j.get("summary", ""),
+                j.get("issue") or summary_text(j),
             )
             iid = j["id"]
             if self.table.exists(iid):

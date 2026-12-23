@@ -1,7 +1,7 @@
-﻿PaperBridge 0.1.0-rc.3    Windows x64 文献获取与双机同步
+﻿PaperBridge 0.1.0-rc.4    Windows x64 文献获取与双机同步
 
 第一次使用
-只需下载 PaperBridge-0.1.0-rc.3-Windows-x64.zip 和对应的 .zip.sha256 校验文件。
+只需下载 PaperBridge-0.1.0-rc.4-Windows-x64.zip 和对应的 .zip.sha256 校验文件。
 发布页 https://github.com/LoidInfinity/Paper-Bridge/releases
 用 PowerShell 的 Get-FileHash -Algorithm SHA256 核对 ZIP 的 .sha256 文件。SHA256.txt 记录包内 EXE 的校验值。
 将 ZIP 完整解压到当前用户可写的本地非共享目录，保留 release.json 及其余随包文件。
@@ -10,6 +10,9 @@
 无需安装 Python、Excel、Syncthing 或浏览器插件。程序未签名，按单位软件管理要求使用，遇到拦截不要关闭安全防护。
 
 已有旧版本
+• 0.1.0-rc.3 用户请结束任务、停止通道，在“检查更新”选择“公测版”，安装后重新启动通道。
+  旧记录显示“待核对”时，可在同一文献库重新获取原 DOI。程序会优先复核来源可确认的旧候选 PDF。
+  如需网页题录或附件，仍可能访问文章页。题名顺序混乱或印刷标题不同的文献将接受额外核验。
 • 0.1.0-rc.2 用户可在原程序中点“检查更新”，选择“公测版”。无论从本地版还是文献桥更新，都能使用两个页面。
   旧文献桥会自动选取 PaperBridge-Link 兼容包，保留原文件名、更新设置和配对。它和标准包的主程序字节完全相同。
   不必再安装另一个包。请勿改名主程序或混合两个目录。若曾使用两个程序，先核对原目录中的文献和收件。
@@ -82,7 +85,7 @@ python -m pip install -r requirements.txt
 python -X utf8 -m unittest discover -v
 .\build.ps1
 python pack.py
-python release_check.py 0.1.0-rc.3 --packages
+python release_check.py 0.1.0-rc.4 --packages
 
 一次构建生成标准包和旧文献桥兼容包及各自的 .sha256 文件。最后一步校验并分别自检两份包。
-发布标签与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.3，以数字开头，不加 v 前缀。
+发布标签与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.4，以数字开头，不加 v 前缀。

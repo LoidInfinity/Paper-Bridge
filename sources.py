@@ -1,5 +1,6 @@
 """DOI, HTML and open repository discovery. All web content is untrusted."""
 
+import hashlib
 import ipaddress
 import re
 import socket
@@ -298,6 +299,46 @@ def data_section(soup, url):
     return "\n".join(text)[:5000], refs
 
 
+LEAD_LENGTH = 96
+
+
+def _print_identity(soup, meta, url, doi, title, first, last, pages):
+    """Bind a print edition to an exact publisher record without storing its abstract."""
+    if not (
+        host(url) in ("nature.com", "www.nature.com")
+        and urlsplit(url).scheme == "https"
+        and doi.startswith("10.1038/")
+        and urlsplit(url).path.rstrip("/").casefold() == "/articles/" + doi.split("/", 1)[1]
+        and meta("citation_journal_title") == "Nature"
+        and 2 <= pages <= 3000
+        and int(first) > 0
+        and len(norm(title)) >= 10
+    ):
+        return None
+    volume = meta("citation_volume")
+    lead = norm(meta("dc.description", "citation_abstract")[:1024])[:LEAD_LENGTH]
+    if not re.fullmatch(r"[1-9]\d{0,4}", volume) or len(lead) != LEAD_LENGTH:
+        return None
+    authors = soup.find_all("meta", attrs={"name": re.compile("^citation_author$", re.I)}, limit=5)
+    if not 1 <= len(authors) <= 4:
+        return None
+    names = []
+    for author in authors:
+        fields = author.get("content", "").strip().split(",")
+        if len(fields) > 2 or len(norm("".join(fields))) < 5 or len("".join(fields)) > 120:
+            return None
+        names.append(norm(" ".join(reversed(fields))))
+    return dict(
+        doi=doi,
+        title=norm(title),
+        byline="".join(names),
+        lead_sha256=hashlib.sha256(lead.encode()).hexdigest(),
+        volume=volume,
+        first=int(first),
+        last=int(last),
+    )
+
+
 def article_info(data, url):
     # Only inspect metadata and supported document links. Never run scripts.
     soup = BeautifulSoup(data, "html.parser")
@@ -413,6 +454,7 @@ def article_info(data, url):
     return dict(
         title=title,
         doi=doi,
+        identity=_print_identity(soup, meta, url, doi, title, first, last, pages),
         pages=pages if pages > 1 else 0,
         main=main,
         si=supp,

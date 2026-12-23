@@ -1,9 +1,10 @@
 """Shared, read-only presentation of local and remote task history."""
 
+import re
 import time
 from datetime import datetime
 
-from link_core import STAGES
+from link_core import STAGES, describe
 from link_details import format_details
 from version import VERSION
 
@@ -31,6 +32,46 @@ def duration(sec):
     return f"{sec // 60} 分 {sec % 60:02d} 秒"
 
 
+def file_count(row):
+    """Files in this completed transfer, not current disk contents. None means unknown."""
+    if row["stage"] != "done" or row.get("issue") or row.get("item") == "ping":
+        return None
+    m = row.get("result")
+    t = row.get("transfer")
+    if t:
+        if t["ready"] != t["total"] or (not t["total"] and not m):
+            return None
+        return t["total"]
+    if m:
+        return len(items(m)) if m["files"] else 0
+    # Older receipts stored only "state · count · reason". Never infer a
+    # transfer from a destination directory or from the article state alone.
+    parts = row.get("summary", "").split(" · ", 2)
+    if len(parts) >= 2:
+        if parts[1] == "仅清单":
+            return 0
+        match = re.fullmatch(r"([1-9][0-9]{0,3}) 个文件", parts[1])
+        if match:
+            return int(match[1])
+    return None
+
+
+def summary_text(row):
+    text = row.get("summary", "")
+    count = file_count(row)
+    if count is None:
+        return text
+    m = row.get("result")
+    if m and m["state"] == "review":
+        return describe(m, count, row.get("details"))
+    if not m and count == 0:
+        state, _, reason = text.partition(" · 仅清单")
+        if state == "待核对" and "#" not in row.get("item", ""):
+            return "校内待核对 · 未回传正文"
+        return state if reason == " · " + state else state + reason
+    return text
+
+
 def phase(row, role):
     if row.get("issue"):
         return "待检查"
@@ -46,6 +87,8 @@ def phase(row, role):
         return "已发出"
     if row.get("ack_pending"):
         return "签收待发送"
+    if row.get("item") != "ping" and not file_count(row):
+        return "回执已收"
     return "本机已收"
 
 
@@ -66,7 +109,12 @@ def tone(row):
 
 
 def transfer_label(row):
+    count = file_count(row)
+    if count == 0:
+        return "仅清单"
     t = row.get("transfer")
+    if count and not t:
+        return f"{count} 份（旧回执）"
     if not t or not t.get("total"):
         return "—"
     if t["ready"] == t["total"] and row["stage"] == "done":
@@ -95,8 +143,9 @@ def detail_text(row, role, *, limited=False):
         ]
         if m.get("title"):
             lines.append(m["title"])
-        if row.get("summary"):
-            lines.append(row["summary"])
+        summary = summary_text(row)
+        if summary:
+            lines.append(summary)
     elif m:
         lines.append("结果  " + m["state"])
     if row.get("issue"):
@@ -112,6 +161,7 @@ def detail_text(row, role, *, limited=False):
         if not m or "main" in m or m.get("state") in ("manual", "review", "missing", "network"):
             lines.append("未收到详细来源或原因。旧记录不会自动补齐，双方更新后可由校内端补发。")
     t = row.get("transfer")
+    count = file_count(row)
     if t and t.get("total"):
         label = (
             ("发出" if role == "campus" else "收到")
@@ -121,6 +171,10 @@ def detail_text(row, role, *, limited=False):
         lines.append(
             f"{label}  {t['ready']}/{t['total']} 份 · {quantity(t['ready_bytes'])} / {quantity(t['bytes'])}"
         )
+    elif count == 0:
+        lines.append("本次仅发出清单。" if role == "campus" else "本次仅收到清单。")
+    elif count:
+        lines.append(f"旧回执记录  {count} 份文件")
     if row.get("confirmed_at"):
         lines.append("发起端已保存并确认本次回执。")
     elif row.get("receipt") and role == "campus":

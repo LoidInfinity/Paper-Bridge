@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 from datetime import datetime
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import pypdfium2 as pdfium
 
 import attachments
+from pdf_identity import layout_title, print_match
 from sources import (
     LIMIT,
     Problem,
@@ -81,7 +83,7 @@ def write_json(path, value):
     save(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
-def inspect_pdf(data, doi="", title="", expected=0, si=False):
+def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
     if b"%PDF-" not in data[:32]:
         raise Problem("notpdf", "服务器未返回 PDF 文档")
     if b"%%EOF" not in data[-4096:]:
@@ -105,6 +107,9 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False):
                     page.close()
 
             sample = {i: extract(i) for i in sorted({0, min(1, n - 1), n // 2, n - 1})}
+            front = sample[0][:6500]
+            by_title = not si and len(norm(title)) >= 10 and norm(title) in norm(front)
+            by_layout = not si and not by_title and layout_title(doc, title)
         finally:
             doc.close()
     except Problem:
@@ -120,34 +125,43 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False):
     if si:
         info["verified"] = "来源页附件链接及 PDF 结构"
         return info
-    front = sample[0][:6500]
     # Preserve the boundary after a DOI even if the next line starts with text.
     pattern = r"\s*".join(re.escape(ch) for ch in doi.casefold())
     by_doi = bool(
         doi and re.search(pattern + r"(?![0-9a-z_-]|\.[0-9a-z])", front.casefold().replace("\xad", ""))
     )
-    by_title = len(norm(title)) >= 10 and norm(title) in norm(front)
+    by_print = not (by_doi or by_title or by_layout) and print_match(
+        identity, doi, title, expected, n, sample[0], sample[n - 1]
+    )
+    fallback = not (by_title or by_doi) and (by_layout or by_print)
     reasons = []
     if n < 2:
         reasons.append("单页文件")
     if expected and n < expected:
         reasons.append(f"少于期刊页码范围 {expected} 页")
-    if not (by_doi or by_title):
+    if not (by_doi or by_title or fallback):
         reasons.append("首页未匹配 DOI 或完整题名")
-    explicit = re.search(r"(?:\bdoi\s*:?\s*|doi\.org/)(10\.\d{4,9}/[-._a-z0-9/()]+)", front[:1500], re.I)
+    explicit = re.search(
+        r"(?:\bdoi\s*:?\s*(?:https?://doi\.org/)?|doi\.org/)(10\.\d{4,9}/[-._a-z0-9/()]+)",
+        sample[0] if fallback else front[:1500],
+        re.I,
+    )
     if explicit and doi and not by_doi and explicit[1].lower().rstrip(".)") != doi.rstrip(")"):
         reasons.append("首页标注了其他 DOI")
     if len(sample[n // 2].strip()) < 45 or not sample[n - 1].strip():
         reasons.append("中页或末页文字不足")
     if re.search(
         r"^\s*\(?(?:supporting (?:information|material)|supplement(?:ary|al)? (?:information|material|data)|electronic supplementary|article preview|preview only)",
-        front.strip()[:360],
+        sample[0] if fallback else front.strip()[:360],
         re.I | re.M,
     ):
         reasons.append("疑似附件或预览")
     if reasons:
         raise Problem("review", "，".join(reasons))
-    info["verified"] = " + ".join(s for s, b in [("DOI", by_doi), ("题名", by_title)] if b)
+    if fallback:
+        info["verified"] = "版面题名 + 内嵌题名" if by_layout else "作者 + 导语 + 卷页"
+    else:
+        info["verified"] = " + ".join(s for s, b in [("DOI", by_doi), ("题名", by_title)] if b)
     return info
 
 
@@ -167,6 +181,83 @@ def record(path):
         return r if isinstance(r, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _website_reviews(row):
+    """Recover only download attempts whose provenance is tied to a saved candidate."""
+    names = row.get("candidates")
+    if not isinstance(names, list) or not names or len(names) > 32:
+        return
+    refs = row.get("candidate_sources")
+    legacy = "candidate_sources" not in row
+    if legacy:
+        # Through rc.3, try_main appended one name for each review event (including
+        # repeats). Never infer the source from the article URL or a loose PDF.
+        events = row.get("events")
+        if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+            return
+        indices = [i for i, e in enumerate(events) if e.get("code") == "review"]
+        if len(indices) != len(names):
+            return
+        refs = {}
+        for name, i in zip(names, indices):
+            if not i or not isinstance(name, str):
+                return
+            attempt, review = events[i - 1], events[i]
+            src = review.get("url")
+            if attempt.get("code") != "candidate" or not src or attempt.get("url") != src:
+                return
+            kind = str(attempt.get("message", "")).removeprefix("尝试 ")
+            refs.setdefault(name, dict(source=src, method=kind or "网站获取"))
+    if not isinstance(refs, dict):
+        return
+    seen = set()
+    for name in names:
+        if not isinstance(name, str) or not re.fullmatch(r"review-[0-9a-f]{12}\.pdf", name):
+            continue
+        ref = refs.get(name)
+        if name in seen or not isinstance(ref, dict):
+            continue
+        seen.add(name)
+        src, method = ref.get("source"), ref.get("method")
+        if not isinstance(method, str) or not method or method == "手动导入":
+            continue
+        try:
+            if not isinstance(src, str) or not src or clean_url(src) != src:
+                continue
+        except ValueError:
+            continue
+        digest = ref.get("sha256")
+        if not legacy and not isinstance(digest, str):
+            continue
+        yield name, src, method, digest
+
+
+def _review_data(path, digest, supplements):
+    """Read a bounded regular file from the DOI folder, with no link traversal."""
+    try:
+        before = path.lstat()
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not 0 < before.st_size <= LIMIT
+            or path.resolve(strict=True) != path
+        ):
+            return
+        with path.open("rb") as stream:
+            if not os.path.samestat(before, os.fstat(stream.fileno())):
+                return
+            data = stream.read(before.st_size + 1)
+    except (OSError, RuntimeError):
+        return
+    actual = sha(data)
+    if len(data) != before.st_size or (digest is not None and actual != digest):
+        return
+    if path.name == f"review-{actual[:12]}.pdf" and not any(
+        actual == s.get("sha256") for s in supplements
+    ):
+        return data
 
 
 class Collector:
@@ -293,7 +384,11 @@ class Collector:
             "links": [],
             "si_checked": False,
             "candidates": [],
+            "candidate_sources": {},
         }
+        same_paper = doi and prev.get("doi") == doi and prev.get("folder") == folder.name
+        if same_paper and isinstance(prev.get("identity"), dict):
+            r["identity"] = prev["identity"]
         if prev.get("expected_pages"):
             r["expected_pages"] = prev["expected_pages"]
         if prev.get("pmc"):
@@ -362,15 +457,24 @@ class Collector:
             write_json(path, r)
             return r
 
-        def try_main(data, src, kind):
+        def try_main(data, src, kind, *, rechecking=False):
             try:
-                info = inspect_pdf(data, r["doi"], r["title"], r.get("expected_pages", 0))
+                info = inspect_pdf(
+                    data, r["doi"], r["title"], r.get("expected_pages", 0), identity=r.get("identity")
+                )
             except Problem as e:
                 error(e, src)
                 if e.code == "review":
-                    name = "review-" + sha(data)[:12] + ".pdf"
-                    save(folder / name, data)
-                    r["candidates"].append(name)
+                    digest = sha(data)
+                    name = "review-" + digest[:12] + ".pdf"
+                    if not rechecking:
+                        save(folder / name, data)
+                    if name not in r["candidates"]:
+                        r["candidates"].append(name)
+                    if src:
+                        r["candidate_sources"][name] = dict(
+                            source=clean_url(src), method=kind, sha256=digest
+                        )
                 return False
             full = folder / "main.pdf"
             if full.exists() and sha(full.read_bytes()) != info["sha256"]:
@@ -379,6 +483,10 @@ class Collector:
                 save(folder / ("previous-" + sha(backup)[:12] + ".pdf"), backup)
             save(full, data)
             r["main"] = dict(info, file="main.pdf", source=clean_url(src) if src else "", method=kind)
+            name = "review-" + info["sha256"][:12] + ".pdf"
+            if name in r["candidates"]:
+                r["candidates"].remove(name)
+                r["candidate_sources"].pop(name, None)
             note("verified", f"正文 {info['pages']} 页，已匹配 " + info["verified"], src)
             return True
 
@@ -401,6 +509,35 @@ class Collector:
 
         if cached(folder, prev.get("main")):
             r["main"] = prev["main"]
+
+        def recheck(row):
+            if focus or r.get("main") or not r["doi"]:
+                return
+            for name, src, kind, digest in _website_reviews(row):
+                if self.stop():
+                    raise InterruptedError("已停止")
+                data = _review_data(folder / name, digest, prev.get("supplements", []))
+                if not data:
+                    continue
+                note("recheck", "复核本地候选 PDF", src)
+                if try_main(data, src, kind, rechecking=True):
+                    return True
+
+        promoted = same_paper and recheck(prev)
+        if promoted and not self.refresh:
+            complete = (
+                prev.get("si_checked")
+                and (not self.video or prev.get("video"))
+                and len(r["supplements"]) == len(prev.get("supplements", []))
+            )
+            if not self.si or complete:
+                r["article"] = prev.get("article") or r["article"]
+                r["links"] = prev.get("links", [])
+                r["attachment_tasks"] = prev.get("attachment_tasks", [])
+                r["si_checked"] = bool(complete)
+                self.log("复用已核验文件 · 本地候选复核通过")
+                return finalize()
+
         main, si = {}, {}
         for x in prev.get("attachment_tasks", []):
             if x.get("url") and x["url"] != prev.get("article") and "/gp/authors/" not in x["url"]:
@@ -423,9 +560,14 @@ class Collector:
                 else:
                     got_html = bool(page["doi"] or page["title"] or page["main"] or page["si"])
                     r["article"] = clean_url(at)
+                    before = (r["title"], r.get("identity"), r.get("expected_pages", 0))
                     r["title"] = page["title"] or r["title"]
                     r["doi"] = r["doi"] or page["doi"]
-                    r["expected_pages"] = page["pages"]
+                    r["expected_pages"] = page["pages"] or r.get("expected_pages", 0)
+                    if page["doi"] and page["doi"] == r["doi"] and page.get("identity"):
+                        r["identity"] = page["identity"]
+                    if before != (r["title"], r.get("identity"), r["expected_pages"]):
+                        recheck(r)
                     main.update(page["main"])
                     si.update(page["si"])
                     si.update(page["other"])
@@ -477,7 +619,9 @@ class Collector:
             note("index", "查询 OpenAlex 的公开版本")
             try:
                 alt, links, pmcid = open_locations(self.web, doi)
-                r["title"] = r["title"] or alt
+                if alt and not r["title"]:
+                    r["title"] = alt
+                    recheck(r)
                 if pmcid:
                     note("pmc", "核对 PMC 开放数据集 " + pmcid)
                     try:

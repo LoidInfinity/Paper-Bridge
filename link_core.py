@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from attachments import CAP, MAX_FILES
-from link_details import make_details, validate_details
+from link_details import has_pdf_candidate, make_details, validate_details
 from link_payload import check_result, export_result
 from link_wire import (
     ID,
@@ -69,7 +69,10 @@ def lock_worker(root):
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def describe(manifest, count):
+def describe(manifest, count, details=None):
+    if manifest.get("state") == "review" and not (details or {}).get("targeted"):
+        review = "校内候选 PDF 待核验" if has_pdf_candidate(details) else "校内待核对"
+        return review + (f" · 仅回传 {count} 份附件" if count else " · 未回传正文")
     state = STATUS.get(manifest.get("state"), "已反馈")
     reason = str(manifest.get("reason") or "")[:180]
     result = reason if reason.startswith(state) else f"{state} · {reason}"
@@ -376,7 +379,11 @@ class Bridge:
             files = {}
             manifest = None
         self.mail.send(base, {"job": job_of(row), "rev": rev, **packet})
-        text = NOTICES[packet["notice"]] if packet["notice"] else describe(manifest, len(files))
+        text = (
+            NOTICES[packet["notice"]]
+            if packet["notice"]
+            else describe(manifest, len(files), packet.get("details"))
+        )
         row.pop("outbox", None)
         row.pop("manual_pending", None)
         self.store(
@@ -546,7 +553,7 @@ class Bridge:
                 for name, meta in files.items()
             ):
                 raise ValueError("本地已存在其他同名内容，未覆盖")
-            text = describe(manifest, len(files))
+            text = describe(manifest, len(files), details)
         self.store(
             row,
             "done",

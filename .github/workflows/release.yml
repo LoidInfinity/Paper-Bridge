@@ -3,7 +3,7 @@ name: Publish Windows release
 on:
   push:
     tags: ['[0-9]*']
-  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.3
+  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.4
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       - name: Require an existing tag
         run: |
           if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -notmatch '^[0-9]') {
-            throw 'Select a numeric version tag such as 0.1.0-rc.3.'
+            throw 'Select a numeric version tag such as 0.1.0-rc.4.'
           }
 
       # This project uses SHA-256 Git object IDs.
@@ -125,6 +125,10 @@ jobs:
           flags=()
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           notes="**Windows x64 用户只需下载 PaperBridge-$tag-Windows-x64.zip**，即可在同一个程序中使用本地文献库和双机文献桥。可用同名 .sha256 文件校验下载内容。
+
+          改进 PDF 核验，支持首页文字顺序错乱和 Nature 印刷题名不同的情况。现在可以区分校内候选待核验、仅收到回执和实际收到文件。
+
+          使用 0.1.0-rc.3 的两台电脑请各自结束任务、停止通道，在“检查更新”中选择“公测版”。升级后重新启动通道，重新提交之前待核对的 DOI，校内端会优先复核可确认来源的候选 PDF。仅点“补发”会沿用旧核验结果。
 
           PaperBridge-Link 兼容包供旧版文献桥原地自动升级，内含相同的完整程序，无需另行下载。0.1.0-rc.2 的两个旧版程序均可在程序内更新，升级后保留原文献库和本机配对设置。
 

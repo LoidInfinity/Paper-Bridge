@@ -47,7 +47,7 @@ _ISSUES = {
     "single": "单页候选文件",
     "sparse": "中页或末页文字不足",
     "preview_pdf": "疑似附件或预览文件",
-    "review": "候选文件需人工核验",
+    "review": "需人工核对",
     "rate": "网站限流",
     "challenge": "网站要求验证",
     "access": "网站拒绝访问",
@@ -288,7 +288,15 @@ def make_details(
     ]
     if focus:
         tasks = [] if manifest.get("state") == "attachment" else tasks[:1]
-    events = [] if cache or manual else list(_objects(row.get("events")))
+    events = list(_objects(row.get("events")))
+    if cache or manual:
+        # The PDF inspection still explains a pending archived result. Never
+        # present an earlier network failure as a new request on a resend.
+        events = (
+            [e for e in events if e.get("code") == "review"]
+            if manifest.get("state") == "review" and not focus
+            else []
+        )
     pages = row.get("expected_pages")
     queried = oa and not focus and any(e.get("code") in ("index", "pmc") for e in events)
     return validate_details(
@@ -308,6 +316,15 @@ def make_details(
             else None,
             issues=_issues(events, tasks, manifest, focus),
         )
+    )
+
+
+def has_pdf_candidate(details):
+    """Only the specific PDF inspection codes indicate a parsed candidate."""
+    return bool(
+        details
+        and not details.get("targeted")
+        and set(details.get("issues", ())).intersection(_REVIEW.values())
     )
 
 
