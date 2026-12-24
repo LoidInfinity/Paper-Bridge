@@ -6,6 +6,7 @@ from datetime import datetime
 
 from link_core import STAGES, describe
 from link_details import format_details
+from paper_versions import describe as edition_details
 from version import VERSION
 
 
@@ -178,6 +179,11 @@ def detail_text(row, role, *, limited=False):
     ):
         if not m or "main" in m or m.get("state") in ("manual", "review", "missing", "network"):
             lines.append("未收到详细来源或原因。旧记录不会自动补齐，双方更新后可由校内端补发。")
+    if m and not limited:
+        if m.get("main"):
+            lines.extend(edition_details(row.get("publication")))
+        if row.get("supplement_pages"):
+            lines.append(f"外置附件 PDF 合计 {row['supplement_pages']} 页，单独计数")
     t = row.get("transfer")
     count = file_count(row)
     if t and t.get("total"):

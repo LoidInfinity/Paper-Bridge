@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import diagnostics
+import paper_versions as editions
 import quarantine
 from attachments import CAP, MAX_FILES, inspect_file
 from inbound import InboundError
@@ -56,14 +57,19 @@ STAGES = {
 }
 
 
-def check_content(library, data, name, meta):
+def check_content(library, data, name, meta, *, doi=""):
     """Check even authenticated parts. A digest proves equality, not file safety."""
     if not data.startswith(b"%PDF-"):
         quarantine.guard(library, data, name)
     try:
-        info = inspect_file(data, name, {}, inspect_pdf)
+
+        def read_pdf(buf, si):
+            return inspect_pdf(buf, doi if name == "main.pdf" else "", si=si)
+
+        info = inspect_file(data, name, {}, read_pdf)
         if name == "main.pdf" and info.get("pages") != meta.get("pages"):
             quarantine.isolate(library, data, "pdf_invalid")
+        return info
     except quarantine.Quarantined as exc:
         if exc.saved:
             raise
@@ -436,6 +442,20 @@ class Bridge:
                 )
             except (TypeError, KeyError, ValueError, AttributeError):
                 self.log("无法生成来源说明，继续发送已核对的清单及获准文件。")
+        # Additional local observations never extend the strict wire schema.
+        row["publication"] = None
+        row["supplement_pages"] = None
+        if manifest and recording:
+            if manifest.get("main"):
+                row["publication"] = recording["main"].get("publication")
+            included = {i["sha256"] for i in manifest["supplements"]}
+            pages = [
+                s.get("pages")
+                for s in recording.get("supplements", [])
+                if s.get("sha256") in included and s.get("file", "").endswith(".pdf")
+            ]
+            if pages and all(type(n) is int for n in pages):
+                row["supplement_pages"] = sum(pages)
         self.store(
             row,
             "sending",
@@ -521,6 +541,8 @@ class Bridge:
             summary=text,
             finished_at=int(time.time()),
             result=manifest,
+            publication=row.get("publication") if manifest else None,
+            supplement_pages=row.get("supplement_pages") if manifest else None,
             details=packet.get("details"),
             receipt=packet.get("receipt"),
             excluded=packet.get("excluded"),
@@ -686,6 +708,23 @@ class Bridge:
             details = validate_details(details)
         files = {}
         dest_name = ""
+        publication = None
+        supplement_pages = 0
+
+        def inspect_received(data, name, meta):
+            nonlocal publication, supplement_pages
+            checked = check_content(self.library, data, name, meta, doi=manifest["doi"])
+            if name == "main.pdf":
+                # Only the bounded, validated domain is available across the bridge.
+                origin = (details or {}).get("domain", "unknown")
+                publication = editions.classify(
+                    checked.get("signals", {}),
+                    "https://" + origin,
+                    expected=(details or {}).get("expected_pages") or 0,
+                )
+            else:
+                supplement_pages += checked.get("pages", 0)
+
         if notice:
             if (
                 manifest is not None
@@ -717,7 +756,7 @@ class Bridge:
                         data = self.mail.get(base + f".{n:03d}", meta["bytes"])
                         if sha(data) != meta["sha256"] or len(data) != meta["bytes"]:
                             raise ValueError("收件内容校验未通过")
-                        check_content(self.library, data, name, meta)
+                        inspect_received(data, name, meta)
                         save(staging / name, data)
                         del data
                     write_json(staging / "metadata.json", manifest)
@@ -732,7 +771,7 @@ class Bridge:
                     data = read_limited(dest / name, meta["bytes"])
                     if (dest / name).stat().st_nlink != 1 or sha(data) != meta["sha256"]:
                         raise ValueError("本地已存在其他同名内容，未覆盖")
-                    check_content(self.library, data, name, meta)
+                    inspect_received(data, name, meta)
             text = describe(manifest, len(files), details)
         if packet.get("excluded"):
             self.warn(row["id"], packet["excluded"])
@@ -745,6 +784,8 @@ class Bridge:
             local_root=str(self.library),
             result=manifest,
             details=details,
+            publication=publication,
+            supplement_pages=supplement_pages or None,
             transfer=progress(files, len(files)),
             finished_at=int(time.time()),
             ack_pending=receipt,

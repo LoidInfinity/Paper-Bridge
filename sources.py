@@ -364,6 +364,11 @@ def article_info(data, url):
     match = DOI.search(doi)
     doi = match[0].lower() if match else ""
     first, last = meta("citation_firstpage"), meta("citation_lastpage")
+    # A positive surname match is a hint only. Ignore ambiguous name order.
+    surname, comma, _ = meta("citation_author").partition(",")
+    author = (
+        surname.strip() if comma and re.fullmatch(r"[A-Za-zÀ-ž' -]{3,48}", surname.strip()) else ""
+    )
     pages = (
         int(last) - int(first) + 1
         if first.isdigit() and last.isdigit() and len(last) <= 6 and len(first) <= 6
@@ -467,6 +472,7 @@ def article_info(data, url):
         title=title,
         doi=doi,
         identity=_print_identity(soup, meta, url, doi, title, first, last, pages),
+        author=author,
         pages=pages if pages > 1 else 0,
         main=main,
         si=supp,

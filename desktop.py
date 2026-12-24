@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlsplit
 
+import paper_versions as editions
 from handoff import campus_preview
 from inbound import validate_text
 from paperbridge import LIB, STATUS, VERSION, Collector, record
@@ -66,6 +67,7 @@ def main_source(main):
         "download": "下载按钮",
         "直接 PDF": "直接 PDF",
         "手动导入": "手动导入",
+        "浏览器自动化": "浏览器获取",
         "出版商 PDF": "出版商 PDF",
     }.get(method, "来源未确认")
 
@@ -122,7 +124,7 @@ def next_step(row):
         return "打开“附件清单”核对待补取项或仓库链接，可用“导入附件”补充文件。"
     if saved:
         return "双击任务打开论文目录。可用“筛查本批”复核已保存的表格。"
-    return "双击任务查看正文。如需进一步查找附件，请启用“补充材料及源数据”和“复查附件”。"
+    return "双击任务查看正文。如需进一步查找附件，请启用“补充材料及源数据”和“复查版本和附件”。"
 
 
 def task_details(row):
@@ -156,6 +158,7 @@ def task_details(row):
         lines.append(
             f"正文  {main.get('pages', '—')} 页 · {source} · {main.get('verified', '已核验')}"
         )
+        lines.extend(editions.describe(main.get("publication")))
     else:
         lines.append(local_status(row) + "  " + row.get("reason", ""))
     lines.extend(
@@ -164,12 +167,21 @@ def task_details(row):
             "下一步  " + next_step(row),
         ]
     )
+    pdf_pages = [
+        s.get("pages") for s in row.get("supplements", []) if s.get("file", "").endswith(".pdf")
+    ]
+    if pdf_pages and all(type(n) is int for n in pdf_pages):
+        lines.append(f"外置附件 PDF 合计 {sum(pdf_pages)} 页，单独计数")
     if row.get("folder"):
         lines.extend(["", "存档  " + row["folder"], "记录  metadata.json  ·  attachments.txt"])
     if main:
         lines.append("正文文件  " + main.get("file", "main.pdf"))
         if main.get("sha256"):
             lines.append("SHA-256  " + main["sha256"])
+    for version in row.get("versions", {}).values():
+        lines.append(
+            f"其他版本  {editions.label(version)} · {version['pages']} 页 · {version['file']}"
+        )
     for f in dict.fromkeys(row.get("candidates", [])):
         lines.append("候选 PDF  " + f)
     for f in row.get("supplements", []):
@@ -292,7 +304,9 @@ class Desk:
         self.video = tk.BooleanVar(value=False)
         ttk.Checkbutton(opts, text="含视频", variable=self.video).pack(side="left")
         self.refresh = tk.BooleanVar(value=False)
-        ttk.Checkbutton(opts, text="复查附件", variable=self.refresh).pack(side="left", padx=12)
+        ttk.Checkbutton(opts, text="复查版本和附件", variable=self.refresh).pack(
+            side="left", padx=12
+        )
         self.start = ttk.Button(opts, text="开始获取", style="Run.TButton", command=self.launch)
         self.start.pack(side="right")
         self.cancel = ttk.Button(opts, text="停止", state="disabled", command=self.cancel_task)
@@ -342,7 +356,7 @@ class Desk:
             ("name", "论文 / DOI", 320),
             ("pages", "页数", 60),
             ("si", "数据与附件", 152),
-            ("source", "来源 / 处理提示", 180),
+            ("source", "版本 / 来源 / 处理提示", 204),
         ]:
             self.table.heading(key, text=title, anchor="w")
             self.table.column(
@@ -703,7 +717,7 @@ class Desk:
         if text.is_file():
             os.startfile(text)
         else:
-            self.say("旧记录暂无清单。勾选“复查附件”并再次提交该条目。")
+            self.say("旧记录暂无清单。勾选“复查版本和附件”并再次提交该条目。")
 
     def screen(self, batch):
         if not self.writable():
@@ -779,10 +793,7 @@ class Desk:
 
     def import_pdf(self):
         r = self.current()
-        if not r:
-            return
-        if r.get("main"):
-            messagebox.showinfo("已核验", "该条目已经有核验通过的正文。")
+        if not r or not self.writable():
             return
         f = filedialog.askopenfilename(filetypes=[("PDF", "*.pdf")])
         if f:
@@ -858,7 +869,7 @@ class Desk:
             r.get("title") or r["input"],
             m.get("pages", "—"),
             r.get("attachment_summary", str(len(r.get("supplements", [])))),
-            main_source(m) if m else r["reason"],
+            (editions.label(m) + " · " + main_source(m)) if m else r["reason"],
         )
         state = r["state"]
         tag = state if state in ("done", "attachment", "error") else "pending"

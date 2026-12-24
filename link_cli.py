@@ -79,6 +79,10 @@ def public_rows(bridge, ids):
             item.update(
                 title=m["title"], state=m["state"], file_transfer=m["files"], files=items(m)
             )
+            if m.get("main") and row.get("publication"):
+                item["publication"] = row["publication"]
+            if row.get("supplement_pages"):
+                item["supplement_pages"] = row["supplement_pages"]
         if row.get("details"):
             item.update(details=row["details"], explanation=format_details(row["details"]))
         if row.get("dest"):
