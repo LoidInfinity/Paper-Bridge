@@ -7,27 +7,8 @@ Do not copy text, URLs, file names or response headers into this schema.
 import re
 from urllib.parse import urlsplit
 
-# Exact host names only. Do not reveal institution-specific proxy subdomains.
-_PUBLISHERS = frozenset(
-    {
-        "www.nature.com",
-        "nature.com",
-        "link.springer.com",
-        "static-content.springer.com",
-        "www.sciencedirect.com",
-        "linkinghub.elsevier.com",
-        "pubs.acs.org",
-        "pubs.rsc.org",
-        "www.science.org",
-        "onlinelibrary.wiley.com",
-        "iopscience.iop.org",
-        "journals.plos.org",
-        "www.tandfonline.com",
-        "dl.acm.org",
-        "pubs.aip.org",
-        "academic.oup.com",
-    }
-)
+from paper_versions import PUBLISHERS as _PUBLISHERS
+
 _PMC = frozenset({"pmc.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com"})
 _DOMAINS = _PUBLISHERS | _PMC | {"other", "unknown"}
 _SOURCES = {

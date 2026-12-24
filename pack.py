@@ -91,6 +91,8 @@ SOURCES = (
     "test_update_ui.py",
     "paperbridge.py",
     "pdf_identity.py",
+    "paper_versions.py",
+    "test_paper_versions.py",
     "sources.py",
     "attachments.py",
     "pacing.py",
