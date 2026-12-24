@@ -3,7 +3,7 @@ name: Publish Windows release
 on:
   push:
     tags: ['[0-9]*']
-  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.5
+  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.6
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       - name: Require an existing tag
         run: |
           if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -notmatch '^[0-9]') {
-            throw 'Select a numeric version tag such as 0.1.0-rc.5.'
+            throw 'Select a numeric version tag such as 0.1.0-rc.6.'
           }
 
       # This project uses SHA-256 Git object IDs.
@@ -126,16 +126,16 @@ jobs:
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           notes="**Windows x64 用户只需下载 PaperBridge-$tag-Windows-x64.zip**，即可在同一个程序中使用本地文献库和双机文献桥。可用同名 .sha256 文件校验下载内容。
 
-          ### rc.5 更新内容
+          ### rc.6 更新内容
 
-          - **校内任务同步**　校内端收到任务后，在“本地获取”中查看“校内任务”。双击任务行或点“打开原文网页”即可访问论文。收件时不会自动打开浏览器。
-          - **安全警告和隔离**　检查任务、题录和文件中的可疑指令、危险路径和主动内容。被排除的附件不会随其他已通过检查的文件回传。检测有误报和漏报的可能，请核实来源。
-          - **排查问题**　按 Ctrl+L 查看“警告与日志”，按任务短编号、风险码或状态查找并复制脱敏记录。
-          - **获取和回传**　改进附有图形报告页的 PDF 核验，延长读取等待时间，修正网站错误页误报和未传完任务的过期状态。
+          - **自动浏览器回退**　网页要求验证时自动使用本机 Edge/Chrome，通过后下载正文及页面列出的补充材料、数据文件；每篇处理完关闭标签页。
+          - **失败留档**　需要点击、登录或页面无法自动完成时保存截图和简短记录并报告失败；空白页和验证过渡页会继续等待。
+          - **访问节流**　打开文献、下载正文或附件之间随机间隔 1–2 秒，避免过于频繁访问网站。
+          - **附件识别**　支持无扩展名的出版商附件地址，过滤 RSS、Atom 等非文献链接；视频仍需勾选“含视频”。
 
           ### 升级方式
 
-          使用 0.1.0-rc.3 或 0.1.0-rc.4 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“公测版”并安装。升级后重新启动通道。若要复核旧候选 PDF，请重新提交原 DOI。仅点“补发”会沿用旧核验结果。
+          使用 0.1.0-rc.3、0.1.0-rc.4 或 0.1.0-rc.5 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“公测版”并安装。升级后重新启动通道。若要复核旧候选 PDF，请重新提交原 DOI。仅点“补发”会沿用旧核验结果。
 
           PaperBridge-Link 兼容包供旧版文献桥原地自动升级，内含相同的完整程序，无需另行下载。0.1.0-rc.2 的两个旧版程序均可在程序内更新，升级后保留原文献库和本机配对设置。
 

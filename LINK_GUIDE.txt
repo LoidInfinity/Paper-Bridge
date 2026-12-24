@@ -1,9 +1,9 @@
-﻿PaperBridge 0.1.0-rc.5    预发行版    两台 Windows x64 电脑之间的文献桥
+PaperBridge 0.1.0-rc.6    预发行版    两台 Windows x64 电脑之间的文献桥
 
-建议两台电脑都升级到 0.1.0-rc.5，以便使用校内任务联动、收发两端的安全检查和本机日志。
+建议两台电脑都升级到 0.1.0-rc.6，以便使用校内任务联动、收发两端的安全检查和本机日志。
 
 安装与升级
-首次使用时，两台电脑各自完整解压一份标准包 PaperBridge-0.1.0-rc.5-Windows-x64.zip。
+首次使用时，两台电脑各自完整解压一份标准包 PaperBridge-0.1.0-rc.6-Windows-x64.zip。
 打开 PaperBridge.exe，点顶部“文献桥”。Ctrl+1 切到本地获取，Ctrl+2 回到文献桥。切换页面不会停止通道。
 0.1.0-rc.3 和 0.1.0-rc.4 可通过“检查更新”中的“公测版”升级。新版 PDF 核验在校内端执行，建议两端都更新。
 0.1.0-rc.2 的两个旧版都能在原程序内升级。旧文献桥会自动使用 PaperBridge-Link 兼容包，主程序与标准包逐字节相同。
@@ -183,10 +183,10 @@ python -m pip install -r requirements.txt
 python -X utf8 -m unittest discover -v
 .\build.ps1
 python pack.py
-python release_check.py 0.1.0-rc.5 --packages
+python release_check.py 0.1.0-rc.6 --packages
 
 一次构建生成标准包和旧文献桥兼容包及各自的 .sha256 文件。最后一步逐字节比对主程序并校验两个包的自检结果。
-发布标签须与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.5，以数字开头，不加 v 前缀。
+发布标签须与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.6，以数字开头，不加 v 前缀。
 原版同步工具的源码、许可证和上游包校验信息见 licenses\Syncthing\UPSTREAM.txt。
 官方说明 https://docs.syncthing.net/users/security.html
 中继说明 https://docs.syncthing.net/users/relaying.html

@@ -1,9 +1,9 @@
-PaperBridge 0.1.0-rc.5    预发行版    Windows x64 文献获取与双机同步
+PaperBridge 0.1.0-rc.6    预发行版    Windows x64 文献获取与双机同步
 
 本版新增校内任务同步、传入内容检查和本机隔离。按 Ctrl+L 可查看警告与日志。
 
 第一次使用
-请下载 PaperBridge-0.1.0-rc.5-Windows-x64.zip 和对应的 .zip.sha256 校验文件。
+请下载 PaperBridge-0.1.0-rc.6-Windows-x64.zip 和对应的 .zip.sha256 校验文件。
 发布页 https://github.com/LoidInfinity/Paper-Bridge/releases
 用 PowerShell 的 Get-FileHash -Algorithm SHA256 核对 ZIP 的 .sha256 文件。SHA256.txt 记录包内 EXE 的校验值。
 将 ZIP 完整解压到当前用户可写的本地非共享目录，保留 release.json 及其余随包文件。
@@ -101,7 +101,7 @@ python -m pip install -r requirements.txt
 python -X utf8 -m unittest discover -v
 .\build.ps1
 python pack.py
-python release_check.py 0.1.0-rc.5 --packages
+python release_check.py 0.1.0-rc.6 --packages
 
 一次构建生成标准包和旧文献桥兼容包及各自的 .sha256 文件。最后一步校验并分别自检两份包。
-发布标签与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.5，以数字开头，不加 v 前缀。
+发布标签与 version.py 中的 VERSION 完全一致，例如 0.1.0-rc.6，以数字开头，不加 v 前缀。
