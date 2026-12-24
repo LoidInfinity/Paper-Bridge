@@ -10,7 +10,7 @@ from tkinter import messagebox
 from handoff import bridge_inputs, campus_url, overlap, received_tables
 from link_cli import app_folder
 from link_core import folder_of
-from link_desktop import Window, selftest
+from link_desktop import SignalBars, Window, selftest
 from link_wire import broken_link
 from log_panel import LogPanel
 from paperbridge import LIB, STATUS, record, write_json
@@ -133,6 +133,9 @@ class Workspace:
         ]:
             line = tk.Frame(signals, bg=NAVY)
             line.pack(fill="x")
+            if label == "文献桥":
+                self.bridge_signal = SignalBars(line, self.bridge.quality, bg=NAVY)
+                self.bridge_signal.pack(side="right", padx=(8, 0))
             tk.Label(
                 line,
                 textvariable=var,

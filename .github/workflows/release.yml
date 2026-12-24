@@ -3,7 +3,7 @@ name: Publish Windows release
 on:
   push:
     tags: ['[0-9]*']
-  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0-rc.7
+  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.1.0
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       - name: Require an existing tag
         run: |
           if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -notmatch '^[0-9]') {
-            throw 'Select a numeric version tag such as 0.1.0-rc.7.'
+            throw 'Select a numeric version tag such as 0.1.0.'
           }
 
       # This project uses SHA-256 Git object IDs.
@@ -126,16 +126,18 @@ jobs:
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           notes="**Windows x64 用户只需下载 PaperBridge-$tag-Windows-x64.zip**，即可在同一个程序中使用本地文献库和双机文献桥。可用同名 .sha256 文件校验下载内容。
 
-          ### rc.7 更新内容
+          ### 0.1.0 更新内容
 
+          - **一次验证，后续复用**　本地获取页新增“初次验证”按钮，使用和自动下载相同的专用 Edge 配置。完成一次网站验证并关闭窗口后，后续自动任务会复用该会话。
+          - **ScienceDirect 正文与补充材料**　自动回退能够处理 ScienceDirect 的 PDF 下载 JavaScript 验证，并收集 `-mmc1.pdf`、`-mmc1.docx` 等补充材料；Wiley、IOP、MDPI、Frontiers 等站点的正文或附件入口也已修复。
+          - **连接强度**　文献桥顶部右侧新增四格信号条，按 QUIC 直连、TCP 直连、中继连接显示链路质量；鼠标悬停可查看具体链路。
           - **优先获取正式版**　先检查文章页、内嵌阅读器和出版商入口，再按设置查询开放版本。已有预印本或作者稿时，可以勾选“复查版本和附件”。
           - **同一 DOI 保留多份文件**　可以对已有正文再次导入 PDF。核验通过后按版本依据选择主文件，其余版本按摘要保存。下载失败时保留原件。
           - **页数说明**　详情按实际版式区分期刊页码、封面、方法及内嵌扩展图表，外置附件 PDF 另计。页眉 DOI 冲突、页码异常和作者姓氏未匹配时会提示复核。
-          - **文献桥兼容**　回传范围不变。历史副本留在本地，发起端根据实收文件独立识别。版本和页数判断仅作辅助。
 
           ### 升级方式
 
-          使用 0.1.0-rc.3 至 0.1.0-rc.6 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“公测版”并安装。升级后重新启动通道。若要复核旧候选 PDF，请重新提交原 DOI。仅点“补发”会沿用旧核验结果。
+          使用 0.1.0-rc.3 至 0.1.0-rc.7 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“稳定版”或“公测版”并安装。升级后重新启动通道。若要复核旧候选 PDF，请重新提交原 DOI。仅点“补发”会沿用旧核验结果。
 
           PaperBridge-Link 兼容包供旧版文献桥原地自动升级，内含相同的完整程序，无需另行下载。0.1.0-rc.2 的两个旧版程序均可在程序内更新，升级后保留原文献库和本机配对设置。
 

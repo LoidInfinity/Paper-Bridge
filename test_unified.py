@@ -80,6 +80,13 @@ class IntegratedApp(unittest.TestCase):
             self.local.verify()
         opened.assert_called_once_with("https://www.sciencedirect.com/")
 
+    def test_bridge_signal_tracks_quality(self):
+        self.assertEqual(self.app.bridge_signal.level, 0)
+        self.app.bridge.quality.set("4|强|QUIC 直连")
+        self.assertEqual(self.app.bridge_signal.level, 4)
+        self.app.bridge.quality.set("1|弱|中继连接")
+        self.assertEqual(self.app.bridge_signal.level, 1)
+
     def test_selected_row_and_invalid_batch(self):
         self.local.add(
             {"state": "manual", "input": "Example article", "doi": "10.1234/test", "reason": "test"}

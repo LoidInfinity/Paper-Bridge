@@ -95,6 +95,20 @@ def loopback_port():
         return s.getsockname()[1]
 
 
+def signal_quality(peer):
+    """Map Syncthing's peer transport to a small four-bar quality value."""
+    if not isinstance(peer, dict) or not peer.get("connected"):
+        return {"bars": 0, "label": "离线", "detail": "等待对方上线"}
+    kind = str(peer.get("type") or "").partition("-")[0].lower()
+    if kind == "quic":
+        return {"bars": 4, "label": "强", "detail": "QUIC 直连"}
+    if kind == "tcp":
+        return {"bars": 3, "label": "良好", "detail": "TCP 直连"}
+    if kind == "relay":
+        return {"bars": 1, "label": "弱", "detail": "中继连接"}
+    return {"bars": 2, "label": "一般", "detail": "已连接"}
+
+
 def configure_xml(home, mail, peer, *, test_ports=None):
     own = identity(home)
     exchange = exchange_for(home, peer)
@@ -240,6 +254,13 @@ class Service:
 
     def connected(self):
         return bool(self.connection().get("connected"))
+
+    def quality(self):
+        try:
+            peer = self.connection()
+        except RuntimeError:
+            return {"bars": 0, "label": "离线", "detail": "同步程序未运行"}
+        return signal_quality(peer)
 
     def overview(self):
         peer = self.connection()

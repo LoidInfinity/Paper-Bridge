@@ -17,11 +17,25 @@ from link_sync import (
     exchange_for,
     identity,
     loopback_port,
+    signal_quality,
 )
 from paperbridge import save, sha
 
 
 class PairTests(unittest.TestCase):
+    def test_signal_quality_mapping(self):
+        self.assertEqual(signal_quality({})["bars"], 0)
+        self.assertEqual(
+            signal_quality({"connected": True, "type": "quic-client"})["bars"], 4
+        )
+        self.assertEqual(
+            signal_quality({"connected": True, "type": "tcp-client"})["bars"], 3
+        )
+        relay = signal_quality({"connected": True, "type": "relay-client"})
+        self.assertEqual((relay["bars"], relay["label"]), (1, "弱"))
+        unknown = signal_quality({"connected": True})
+        self.assertEqual((unknown["bars"], unknown["label"]), (2, "一般"))
+
     def test_frozen_binary_uses_the_bundle_and_checks_its_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

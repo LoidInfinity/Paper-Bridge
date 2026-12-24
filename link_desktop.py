@@ -35,6 +35,102 @@ PAPER = "#F3F7F9"
 MUTED = "#496475"
 
 
+class SignalBars(tk.Canvas):
+    """Four-bar link indicator; quality is a StringVar formatted as bars|label|detail."""
+
+    INACTIVE = "#4A6475"
+    ACTIVE = {4: "#68D8B7", 3: "#AFD977", 2: "#E7C65D", 1: "#E99B59"}
+
+    def __init__(self, parent, quality, **kwargs):
+        super().__init__(
+            parent, width=34, height=21, highlightthickness=0, bd=0, **kwargs
+        )
+        self._quality = quality
+        self._tip = None
+        self._tip_text = ""
+        self.level = 0
+        self.label = ""
+        self.detail = ""
+        self._bars = []
+        for index in range(4):
+            left = 3 + index * 7
+            height = 5 + index * 3
+            self._bars.append(
+                self.create_rectangle(
+                    left,
+                    18 - height,
+                    left + 4,
+                    18,
+                    fill=self.INACTIVE,
+                    width=0,
+                )
+            )
+        self._trace = self._quality.trace_add("write", self._refresh)
+        self.bind("<Enter>", self._show_tip, add="+")
+        self.bind("<Leave>", self._hide_tip, add="+")
+        self.bind("<Destroy>", self._destroy, add="+")
+        self._refresh()
+
+    def _parse(self):
+        parts = self._quality.get().split("|", 2)
+        try:
+            level = max(0, min(4, int(parts[0])))
+        except (IndexError, ValueError):
+            level = 0
+        label = parts[1] if len(parts) > 1 else "未知"
+        detail = parts[2] if len(parts) > 2 else ""
+        return level, label, detail
+
+    def _refresh(self, *_):
+        self.level, self.label, self.detail = self._parse()
+        color = self.ACTIVE.get(self.level, self.INACTIVE)
+        for index, item in enumerate(self._bars):
+            self.itemconfigure(
+                item, fill=color if index < self.level else self.INACTIVE
+            )
+        self._tip_text = "链路：" + self.label
+        if self.detail:
+            self._tip_text += " · " + self.detail
+
+    def _show_tip(self, _event=None):
+        self._hide_tip()
+        if not self._tip_text:
+            return
+        self._tip = tk.Toplevel(self)
+        self._tip.wm_overrideredirect(True)
+        self._tip.wm_attributes("-topmost", True)
+        x = self.winfo_rootx() + 4
+        y = self.winfo_rooty() + self.winfo_height() + 5
+        self._tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(
+            self._tip,
+            text=self._tip_text,
+            bg=PAPER,
+            fg=NAVY,
+            relief="solid",
+            borderwidth=1,
+            padx=6,
+            pady=3,
+        ).pack()
+
+    def _hide_tip(self, _event=None):
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
+    def _destroy(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        self._hide_tip()
+        try:
+            self._quality.trace_remove("write", self._trace)
+        except (tk.TclError, ValueError):
+            pass
+
+
 class Window:
     def __init__(self, w, home, *, workspace=None):
         self.workspace = workspace
@@ -58,6 +154,7 @@ class Window:
         self.peer = ""
         self.oa = tk.BooleanVar()
         self.status = tk.StringVar(value="未启动")
+        self.quality = tk.StringVar(value="0|离线|等待启动")
         self.activity = tk.StringVar(
             value="没有共享盘时，两台电脑分别点击“双机配对”。已有私有共享盘时可直接选交换目录。"
         )
@@ -104,6 +201,8 @@ class Window:
             tk.Label(head, text="   " + VERSION, bg=NAVY, fg="#BFD5DF", font=("Segoe UI", 10)).pack(
                 side="left"
             )
+            self.signal = SignalBars(head, self.quality, bg=NAVY)
+            self.signal.pack(side="right", padx=(8, 0))
             tk.Label(head, textvariable=self.status, bg=NAVY, fg="#AFEADC").pack(side="right")
         body = ttk.Frame(w, padding=(22, 12))
         body.pack(fill="both", expand=True)
@@ -505,12 +604,21 @@ class Window:
             self.mail.put(
                 ("started", bridge.mail.tag + (" · 正在连接" if service else " · 共享目录"))
             )
+            if service:
+                self.mail.put(("signal", {"bars": 0, "label": "离线", "detail": "正在连接"}))
+            else:
+                self.mail.put(("signal", {"bars": 0, "label": "无连接", "detail": "共享目录模式"}))
             kind, arg = "tick", None
             log("已启动。两端短编号应相同，收到“双向连通”才表明实际传输成功。")
             while not self.stop.is_set():
                 if service:
                     state = service.overview()
                     self.mail.put(("connection", bridge.mail.tag + "   ·   " + state))
+                    try:
+                        quality = service.quality()
+                    except RuntimeError:
+                        quality = {"bars": 0, "label": "离线", "detail": "同步程序未运行"}
+                    self.mail.put(("signal", quality))
                 try:
                     if kind in ("ping", "send"):
                         ids = bridge.submit(arg)
@@ -556,6 +664,17 @@ class Window:
                 self.status.set(
                     ("发起端" if self.role.get() == "client" else "校内端") + "运行中   /   " + arg
                 )
+            elif kind == "signal":
+                if isinstance(arg, dict):
+                    try:
+                        bars = max(0, min(4, int(arg.get("bars", 0))))
+                    except (TypeError, ValueError):
+                        bars = 0
+                    label = str(arg.get("label") or "未知")[:20]
+                    detail = str(arg.get("detail") or "")[:80]
+                    self.quality.set(f"{bars}|{label}|{detail}")
+                else:
+                    self.quality.set("0|离线|等待连接")
             elif kind == "log":
                 self.activity.set(arg)
                 if self.workspace and arg.startswith(("安全警告", "警告")):
@@ -568,12 +687,14 @@ class Window:
                 changed = True
             elif kind == "error":
                 self.activity.set("未能运行 · " + arg)
+                self.quality.set("0|离线|连接异常")
                 if self.workspace:
                     self.workspace.mark_warning()
             elif kind == "stopped":
                 self.worker = None
                 self.active(False)
                 self.status.set("已停止")
+                self.quality.set("0|离线|已停止")
         if changed:
             self.refresh_tables()
         if self.closing and self.worker is None:
