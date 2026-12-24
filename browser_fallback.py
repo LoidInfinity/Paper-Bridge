@@ -21,7 +21,7 @@ import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from sources import LIMIT, Problem, article_info, check_response, check_url, clean_url
 
@@ -621,6 +621,21 @@ def fetch(
         for candidate in list(info.get("main", {})) + list(extra):
             if candidate and candidate not in candidates:
                 candidates.append(candidate)
+        host = (urlsplit(final or url).hostname or "").lower()
+        doi = info.get("doi") or ""
+        if not doi:
+            match = re.search(r"(10\.\d{4,9}/[^?#]+)", urlsplit(final or url).path)
+            if match:
+                doi = unquote(match.group(1))
+        if host.endswith("wiley.com") and doi:
+            for base in (
+                f"https://{host}",
+                "https://advanced.onlinelibrary.wiley.com",
+                "https://onlinelibrary.wiley.com",
+            ):
+                variant = f"{base}/doi/pdfdirect/{doi}"
+                if variant not in candidates:
+                    candidates.append(variant)
         if not candidates:
             if _login_page(state):
                 return fail("页面需要登录或订阅")
@@ -637,51 +652,51 @@ def fetch(
                 failed = "正文地址未通过安全校验"
                 continue
             log("  浏览器下载正文 · " + urlsplit(safe).hostname)
-            data = b""
-            headers = {}
-            status = 0
-            error = "network"
             for attempt in range(3):
                 _pause(stop)
                 data, headers, status, error = _load_resource(
                     cdp, frame_id, safe, LIMIT
                 )
-                if error == "size" or not error:
+                if error == "size":
+                    failed = "正文超过 70 MiB 上限"
                     break
-            if error == "size":
-                failed = "正文超过 70 MiB 上限"
-                continue
-            if error:
+                if error:
+                    try:
+                        check_response(status, b"", headers)
+                        failed = "浏览器无法下载该正文地址"
+                    except Problem as exc:
+                        failed = str(exc)
+                    if attempt < 2:
+                        continue
+                    break
+                if data.startswith(b"%PDF-"):
+                    if during is not None:
+                        try:
+                            during(info, web, data, safe)
+                        except InterruptedError:
+                            raise
+                        except Exception as exc:
+                            log("  浏览器附件收集异常 · " + type(exc).__name__)
+                    return {
+                        "ok": True,
+                        "reason": "",
+                        "screenshot": "",
+                        "report": "",
+                        "url": clean_url(final or url) or "",
+                        "title": title[:300],
+                        "pdf": data,
+                        "source": safe,
+                        "info": info,
+                    }
                 try:
-                    check_response(status, b"", headers)
-                    failed = "浏览器无法下载该正文地址"
+                    check_response(status, data, headers)
+                    failed = "服务器未返回 PDF 文档"
+                    break
                 except Problem as exc:
                     failed = str(exc)
-                continue
-            if data.startswith(b"%PDF-"):
-                if during is not None:
-                    try:
-                        during(info, web, data, safe)
-                    except InterruptedError:
-                        raise
-                    except Exception as exc:
-                        log("  浏览器附件收集异常 · " + type(exc).__name__)
-                return {
-                    "ok": True,
-                    "reason": "",
-                    "screenshot": "",
-                    "report": "",
-                    "url": clean_url(final or url) or "",
-                    "title": title[:300],
-                    "pdf": data,
-                    "source": safe,
-                    "info": info,
-                }
-            try:
-                check_response(status, data, headers)
-                failed = "服务器未返回 PDF 文档"
-            except Problem as exc:
-                failed = str(exc)
+                    if attempt < 2 and exc.code in ("challenge", "access", "rate", "busy"):
+                        continue
+                    break
         return fail(failed or "未找到可下载的正文 PDF")
     except InterruptedError:
         raise

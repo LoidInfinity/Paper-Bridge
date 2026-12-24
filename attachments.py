@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 
 import quarantine
 from inbound import InboundError, validate_text
-from sources import DATA_LABEL, LIMIT, Problem, clean_url
+from sources import DATA_LABEL, LIMIT, Problem, article_info, clean_url
 
 TABLES = {
     "xlsx",
@@ -73,6 +73,73 @@ def url_suffix(url):
         return ext
     match = PATH_SUFFIX.search(path)
     return match.group(1).lower() if match else ""
+
+
+def _supplementary_landing(url):
+    parts = urlsplit(url)
+    return (
+        (parts.hostname or "").lower() == "iopscience.iop.org"
+        and parts.path.rstrip("/").lower().endswith("/data")
+    )
+
+
+def _mdpi_supplement(url):
+    parts = urlsplit(url)
+    return (parts.hostname or "").lower() == "www.mdpi.com" and bool(
+        re.search(r"/s\d+$", parts.path, re.I)
+    )
+
+
+def _frontiers_supplements(web, article_url):
+    parts = urlsplit(article_url)
+    if not (parts.hostname or "").lower().endswith("frontiersin.org"):
+        return {}
+    match = re.search(r"/articles/(10\.3389/[^/]+)", parts.path)
+    if not match:
+        return {}
+    article_id = unquote(match.group(1)).rsplit(".", 1)[-1]
+    if not article_id.isdigit():
+        return {}
+    api = "https://www.frontiersin.org/api/v4/articles/" + article_id + "/supplemental-data"
+    try:
+        data, _ = web.get(api, 2 * 1024 * 1024)
+        items = json.loads(data.decode("utf-8"))
+    except (Problem, OSError, ValueError, UnicodeError):
+        return {}
+    links = {}
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("downloadUrl")
+            name = item.get("name")
+            if isinstance(url, str) and url.startswith(("http://", "https://")):
+                links[url] = str(name or "Supplementary material")[:120]
+    return links
+
+
+def discover(web, article_url, links):
+    """Expand supplementary landing pages and publisher APIs into file URLs."""
+    result = {}
+    for url, label in links.items():
+        if _supplementary_landing(url):
+            try:
+                data, at = web.get(url)
+                page = article_info(data, at)
+            except (Problem, OSError, ValueError, UnicodeError):
+                page = {}
+            files = {}
+            for source in (page.get("si", {}), page.get("other", {})):
+                for link, file_label in source.items():
+                    if url_suffix(link) in KNOWN:
+                        files[link] = file_label
+            if files:
+                result.update(files)
+                continue
+        result[url] = label
+    for url, label in _frontiers_supplements(web, article_url).items():
+        result.setdefault(url, label)
+    return result
 
 
 def filename(url, headers):
@@ -252,6 +319,7 @@ def collect(web, folder, r, links, note, save, pdf_reader, video=False):
             ext not in KNOWN
             and "type=supplementary" not in url.lower()
             and not re.search(r"/(?:files?|download|suppl_file)(?:/|\?|$)|\bmmc\d", url, re.I)
+            and not _mdpi_supplement(url)
         ):
             item.update(status="仅链接", reason="需在浏览器查看")
             continue

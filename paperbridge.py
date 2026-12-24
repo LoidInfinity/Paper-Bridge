@@ -810,7 +810,7 @@ class Collector:
             not focus
             and not r.get("main")
             and self.browser
-            and set(codes) & {"challenge", "access", "preview"}
+            and set(codes) & {"challenge", "access", "preview", "network"}
         ):
             target = r.get("article") or url
 
@@ -838,6 +838,11 @@ class Collector:
                     values = page.get(key)
                     if isinstance(values, dict):
                         si.update(values)
+                expanded = attachments.discover(
+                    web, getattr(web, "page_url", r["article"]), si
+                )
+                si.clear()
+                si.update(expanded)
                 try:
                     attachments.collect(
                         web, folder, r, si, note, save, inspect_pdf, self.video
@@ -953,6 +958,7 @@ class Collector:
                 si = {u: label for u, label in si.items() if focused(u)}
                 if not si:
                     note("target", "未定位指定附件 " + focus)
+            si = attachments.discover(self.web, r["article"], si)
             try:
                 attachments.collect(self.web, folder, r, si, note, save, inspect_pdf, self.video)
             except InterruptedError:

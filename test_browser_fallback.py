@@ -121,6 +121,53 @@ class BrowserStates(unittest.TestCase):
         )
         self.assertEqual(attachments.url_suffix("https://example.org/data/source.csv"), "csv")
 
+    def test_mdpi_supplement_is_discovered(self):
+        info = src.article_info(
+            b'<a href="#Supplementary_Materials_a6">Supplementary Materials</a>',
+            "https://www.mdpi.com/2313-0105/5/2/48",
+        )
+        self.assertIn("https://www.mdpi.com/2313-0105/5/2/48/s1", info["si"])
+
+    def test_iop_data_landing_is_expanded(self):
+        class FakeWeb:
+            def get(self, url, limit=None):
+                return (
+                    b'<meta name="citation_title" content="A paper">'
+                    b'<a href="https://example.org/supp.pdf">Supplementary data.</a>',
+                    url,
+                )
+
+        landing = "https://iopscience.iop.org/article/10.1149/1945-7111/ab9bfd/data"
+        links = attachments.discover(
+            FakeWeb(),
+            "https://iopscience.iop.org/article/10.1149/1945-7111/ab9bfd",
+            {landing: "Supplementary data"},
+        )
+        self.assertNotIn(landing, links)
+        self.assertIn("https://example.org/supp.pdf", links)
+
+    def test_frontiers_supplement_api_is_discovered(self):
+        class FakeWeb:
+            def get(self, url, limit=None):
+                return (
+                    json.dumps(
+                        [
+                            {
+                                "name": "Data Sheet 1.PDF",
+                                "downloadUrl": "https://example.org/Data_Sheet_1.PDF",
+                            }
+                        ]
+                    ).encode(),
+                    url,
+                )
+
+        links = attachments.discover(
+            FakeWeb(),
+            "https://www.frontiersin.org/journals/energy-research/articles/10.3389/fenrg.2021.806929/full",
+            {},
+        )
+        self.assertEqual(links, {"https://example.org/Data_Sheet_1.PDF": "Data Sheet 1.PDF"})
+
     def test_extensionless_data_is_collected(self):
         class FakeWeb:
             headers = {

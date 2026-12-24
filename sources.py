@@ -463,6 +463,14 @@ def article_info(data, url):
             "log in to access",
         )
     )
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "www.mdpi.com" or host.endswith(".mdpi.com"):
+        if soup.find(
+            "a", href=re.compile(r"Supplementary_Materials", re.I)
+        ) or soup.find(id=re.compile(r"Supplementary_Materials", re.I)):
+            path = urlsplit(url).path.rstrip("/")
+            if path and not path.endswith("/s1"):
+                supp.setdefault("https://www.mdpi.com" + path + "/s1", "Supplementary Materials")
     return dict(
         title=title,
         doi=doi,
