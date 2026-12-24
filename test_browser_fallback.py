@@ -168,6 +168,49 @@ class BrowserStates(unittest.TestCase):
         )
         self.assertEqual(links, {"https://example.org/Data_Sheet_1.PDF": "Data Sheet 1.PDF"})
 
+    def test_sciencedirect_current_pdf_is_not_shadowed_by_references(self):
+        info = src.article_info(
+            b'<meta name="citation_title" content="A paper">'
+            b'<a href="/science/article/pii/S254243512030088X/pdfft?md5=current&pid=current-main.pdf" '
+            b'aria-label="View PDF. Opens in a new window.">View PDF</a>'
+            b'<a href="/science/article/pii/S254243512030088X/pdfft?md5=current2&pid=current-main.pdf">View PDF</a>'
+            b'<div class="ReferenceLinks">'
+            b'<a href="/science/article/pii/S2542435118301399/pdfft?md5=ref&pid=ref-main.pdf">View PDF</a>'
+            b"</div>"
+            b'<a href="/science/article/pii/S2542435118301399/pdfft?md5=ref2&pid=ref-main.pdf">View PDF</a>',
+            "https://www.sciencedirect.com/science/article/pii/S254243512030088X",
+        )
+        main = list(info["main"])
+        self.assertIn(
+            "https://www.sciencedirect.com/science/article/pii/S254243512030088X/pdfft?md5=current&pid=current-main.pdf",
+            main,
+        )
+        self.assertNotIn(
+            "https://www.sciencedirect.com/science/article/pii/S2542435118301399/pdfft?md5=ref&pid=ref-main.pdf",
+            main,
+        )
+        self.assertIn(
+            "https://www.sciencedirect.com/science/article/pii/S254243512030088X/pdfft?md5=current2&pid=current-main.pdf",
+            main,
+        )
+        self.assertNotIn(
+            "https://www.sciencedirect.com/science/article/pii/S2542435118301399/pdfft?md5=ref2&pid=ref-main.pdf",
+            main,
+        )
+
+    def test_elsevier_mmc_supplement_is_recognized(self):
+        info = src.article_info(
+            b'<meta name="citation_title" content="A paper">'
+            b'<a href="https://ars.els-cdn.com/content/image/1-s2.0-S0360544221019009-mmc1.pdf" '
+            b'title="Download Acrobat PDF file (429KB)">'
+            b"Download: Download Acrobat PDF file (429KB)</a>",
+            "https://www.sciencedirect.com/science/article/pii/S0360544221019009",
+        )
+        self.assertIn(
+            "https://ars.els-cdn.com/content/image/1-s2.0-S0360544221019009-mmc1.pdf",
+            info["si"],
+        )
+
     def test_extensionless_data_is_collected(self):
         class FakeWeb:
             headers = {

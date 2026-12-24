@@ -348,6 +348,7 @@ def _print_identity(soup, meta, url, doi, title, first, last, pages):
 def article_info(data, url):
     # Only inspect metadata and supported document links. Never run scripts.
     soup = BeautifulSoup(data, "html.parser")
+    host = (urlsplit(url).hostname or "").lower()
 
     def meta(*keys):
         for key in keys:
@@ -394,10 +395,11 @@ def article_info(data, url):
         label = " ".join(
             [a.get_text(" ", strip=True), a.get("title", ""), a.get("aria-label", "")]
         ).strip()
+        match_label = a.get_text(" ", strip=True) or label
         short = unquote(href).lower()
         pdf = bool(
             re.search(
-                r"\.pdf(?:$|[?#])|/(?:e?pdf|pdfdirect)(?:[/?#]|$)|type=printable|/articlepdf/|article-pdf/",
+                r"\.pdf(?:$|[?#])|/(?:e?pdf|pdfdirect|pdfft)(?:[/?#]|$)|type=printable|/articlepdf/|article-pdf/",
                 short,
             )
             or a.get("type") == "application/pdf"
@@ -413,8 +415,12 @@ def article_info(data, url):
         ):
             continue
         if a.find_parent(
-            ["li", "div"],
-            class_=re.compile("reference-item|ref-list|c-article-references|references__item"),
+            ["li", "div", "section"],
+            class_=re.compile(
+                "reference-item|ref-list|c-article-references|references__item|"
+                "ReferenceLinks|references|bibliography|recommended",
+                re.I,
+            ),
         ):
             continue
         direct = short.split("#")[0]
@@ -429,7 +435,7 @@ def article_info(data, url):
             DATA_LABEL.search(direct + " " + label)
             or DATA_PATH.search(direct)
             or re.search(
-                r"moesm|/suppl|/doi/suppl|/attachment|/bin/|supplement|/mmc\d|/supinfo|supporting information|additional file|补充材料|附件|[._-]s\d+\.pdf",
+                r"moesm|/suppl|/doi/suppl|/attachment|/bin/|supplement|mmc\d|/supinfo|supporting information|additional file|补充材料|附件|[._-]s\d+\.pdf",
                 short.split("#")[0] + " " + label.lower(),
             )
         ):
@@ -445,13 +451,23 @@ def article_info(data, url):
             and (pdf or a.has_attr("data-article-pdf"))
             and re.fullmatch(
                 r"(?:download |view |full text |open |get |read |下载|查看)?pdf(?:\s*\(.*?\)|\s*full text|全文)?|下载全文",
-                label.strip(),
+                match_label.strip(),
                 re.I,
             )
         ):
             add(main, href, "download")
     for link in supp:
         main.pop(link, None)
+    if host.endswith("sciencedirect.com"):
+        page_pii = re.search(r"/science/article/pii/([A-Za-z0-9]+)", urlsplit(url).path)
+        if page_pii:
+            for link in list(main):
+                parts = urlsplit(link)
+                if (
+                    "/science/article/pii/" in parts.path.lower()
+                    and page_pii.group(1).lower() not in parts.path.lower()
+                ):
+                    main.pop(link, None)
     txt = soup.get_text(" ", strip=True).lower()
     preview = any(
         s in txt
@@ -463,7 +479,6 @@ def article_info(data, url):
             "log in to access",
         )
     )
-    host = (urlsplit(url).hostname or "").lower()
     if host == "www.mdpi.com" or host.endswith(".mdpi.com"):
         if soup.find(
             "a", href=re.compile(r"Supplementary_Materials", re.I)
