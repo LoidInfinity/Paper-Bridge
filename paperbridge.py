@@ -8,6 +8,8 @@ import re
 import stat
 import sys
 import tempfile
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,7 +17,10 @@ from urllib.parse import urlsplit
 import pypdfium2 as pdfium
 
 import attachments
-from pdf_identity import layout_title, print_match
+import diagnostics
+import quarantine
+from inbound import InboundError, validate_text
+from pdf_identity import layout_title, numbered_body, print_match
 from sources import (
     LIMIT,
     Problem,
@@ -47,6 +52,7 @@ STATUS = {
     "input": "输入有误",
     "stopped": "已停止",
     "network": "连接异常",
+    "quarantine": "安全拦截",
 }
 
 
@@ -83,7 +89,20 @@ def write_json(path, value):
     save(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
+_PDF_LOCK = threading.Lock()
+
+
 def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
+    # PDFium is process-global. Local and bridge workers may run concurrently.
+    if b"%PDF-" in data[:32]:
+        risk = quarantine.scan(data, "article.pdf")
+        if risk:
+            raise quarantine.Quarantined(risk, False)
+    with _PDF_LOCK:
+        return _inspect_pdf(data, doi, title, expected, si, identity)
+
+
+def _inspect_pdf(data, doi, title, expected, si, identity):
     if b"%PDF-" not in data[:32]:
         raise Problem("notpdf", "服务器未返回 PDF 文档")
     if b"%%EOF" not in data[-4096:]:
@@ -106,10 +125,46 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
                 finally:
                     page.close()
 
-            sample = {i: extract(i) for i in sorted({0, min(1, n - 1), n // 2, n - 1})}
+            if pdfium.raw.FPDFDoc_GetJavaScriptActionCount(doc) > 0:
+                raise quarantine.Quarantined("pdf_action", False)
+            # Scan ordinary papers page by page. Bound work on long supplements,
+            # retaining the identity pages and covering the rest at even intervals.
+            sample = {}
+            identity_pages = {0, min(1, n - 1), n // 2, n - 1}
+            indices = set(range(n)) if n <= 64 else {i * (n - 1) // 63 for i in range(64)}
+            previous = ""
+            for i in sorted(indices | identity_pages):
+                content = extract(i)
+                risk = quarantine.text_risk(previous + "\n" + content)
+                if risk:
+                    raise quarantine.Quarantined(risk, False)
+                previous = content[-160:] if i + 1 in indices else ""
+                if i in identity_pages:
+                    sample[i] = content
             front = sample[0][:6500]
             by_title = not si and len(norm(title)) >= 10 and norm(title) in norm(front)
             by_layout = not si and not by_title and layout_title(doc, title)
+            numbered = False
+            if by_title and not sample[n - 1].strip() and 2 <= expected < n:
+
+                def graphics(index):
+                    page = doc[index]
+                    try:
+                        # Paths, images and form objects. Blank pages are not evidence.
+                        return (
+                            next(page.get_objects(filter=(2, 3, 5), max_depth=1), None) is not None
+                        )
+                    finally:
+                        page.close()
+
+                def body_text(index):
+                    if index not in sample:
+                        sample[index] = extract(index)
+                        if quarantine.text_risk(sample[index]):
+                            raise quarantine.Quarantined("instruction", False)
+                    return sample[index]
+
+                numbered = numbered_body(doi, expected, n, body_text, graphics)
         finally:
             doc.close()
     except Problem:
@@ -128,7 +183,8 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
     # Preserve the boundary after a DOI even if the next line starts with text.
     pattern = r"\s*".join(re.escape(ch) for ch in doi.casefold())
     by_doi = bool(
-        doi and re.search(pattern + r"(?![0-9a-z_-]|\.[0-9a-z])", front.casefold().replace("\xad", ""))
+        doi
+        and re.search(pattern + r"(?![0-9a-z_-]|\.[0-9a-z])", front.casefold().replace("\xad", ""))
     )
     by_print = not (by_doi or by_title or by_layout) and print_match(
         identity, doi, title, expected, n, sample[0], sample[n - 1]
@@ -148,7 +204,7 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
     )
     if explicit and doi and not by_doi and explicit[1].lower().rstrip(".)") != doi.rstrip(")"):
         reasons.append("首页标注了其他 DOI")
-    if len(sample[n // 2].strip()) < 45 or not sample[n - 1].strip():
+    if not numbered and (len(sample[n // 2].strip()) < 45 or not sample[n - 1].strip()):
         reasons.append("中页或末页文字不足")
     if re.search(
         r"^\s*\(?(?:supporting (?:information|material)|supplement(?:ary|al)? (?:information|material|data)|electronic supplementary|article preview|preview only)",
@@ -162,6 +218,9 @@ def inspect_pdf(data, doi="", title="", expected=0, si=False, *, identity=None):
         info["verified"] = "版面题名 + 内嵌题名" if by_layout else "作者 + 导语 + 卷页"
     else:
         info["verified"] = " + ".join(s for s, b in [("DOI", by_doi), ("题名", by_title)] if b)
+    if numbered:
+        info["verified"] += " + 正文连续页码"
+        info.update(article_pages=expected, appended_pages=n - expected)
     return info
 
 
@@ -172,7 +231,25 @@ def cached(folder, info):
     if not re.fullmatch(r"main\.pdf|(?:SI|DATA)-[0-9a-f]{12}\.[a-z0-9]{2,6}", name):
         return False
     p = folder / name
-    return p.is_file() and p.stat().st_size == info["bytes"] and sha(p.read_bytes()) == info["sha256"]
+    if not (
+        p.is_file()
+        and p.resolve() == p
+        and p.stat().st_nlink == 1
+        and 0 < p.stat().st_size == info["bytes"] <= LIMIT
+    ):
+        return False
+    data = p.read_bytes()
+    if sha(data) != info["sha256"]:
+        return False
+    quarantine.guard(folder.parent, data, name)
+    if name.endswith(".pdf") and data.startswith(b"%PDF-"):
+        try:
+            inspect_pdf(data, si=True)
+        except quarantine.Quarantined as exc:
+            quarantine.isolate(folder.parent, data, exc.reason)
+        except Problem:
+            return False
+    return True
 
 
 def record(path):
@@ -290,6 +367,8 @@ class Collector:
             if self.stop():
                 break
             try:
+                if ".quarantine" in file.resolve().parts or file.suffix.casefold() == ".blocked":
+                    raise InboundError("unsafe_path")
                 if file.stat().st_size > LIMIT:
                     raise Problem("size", "超过 70 MiB")
                 item = attachments.archive_file(
@@ -304,12 +383,24 @@ class Collector:
                     inspect_pdf,
                 )
                 self.log("附件已归档 " + item["file"])
+            except (quarantine.Quarantined, InboundError) as exc:
+                diagnostics.emit(
+                    self.root,
+                    "local",
+                    "blocked",
+                    job=sha(folder.name.encode()),
+                    code=getattr(exc, "reason", exc.code),
+                    warning=True,
+                )
+                errors.append("安全拦截 · " + str(exc))
             except (Problem, OSError, ValueError) as exc:
                 errors.append(file.name + " " + str(exc))
         r["updated"] = stamp()
         attachments.report(folder, r, save)
         if r.get("main"):
-            r["reason"] = str(r["main"]["pages"]) + " 页 · 附件 " + str(len(r["supplements"])) + " 份"
+            r["reason"] = (
+                str(r["main"]["pages"]) + " 页 · 附件 " + str(len(r["supplements"])) + " 份"
+            )
         r["events"].append(
             dict(
                 code="local",
@@ -320,6 +411,7 @@ class Collector:
         return r, errors
 
     def one(self, item, manual=None):
+        validate_text(item)
         doi, url, title = parse_input(item)
         focus = urlsplit(url).fragment.upper()
         if not (
@@ -340,12 +432,19 @@ class Collector:
         ident = doi or url
         folder = self.root / slug(ident)
         path = folder / "metadata.json"
+        if folder.resolve() != folder or path.resolve() != path:
+            raise InboundError("unsafe_path")
         prev = record(path)
+        if prev:
+            validate_text(prev.get("title", ""), multiline=True)
+        if prev.get("excluded"):
+            prev["si_checked"] = False
         if (
             focus
             and not self.refresh
             and any(
-                focused(x.get("source", "")) and cached(folder, x) for x in prev.get("supplements", [])
+                focused(x.get("source", "")) and cached(folder, x)
+                for x in prev.get("supplements", [])
             )
         ):
             self.log("复用指定附件 " + focus)
@@ -396,6 +495,9 @@ class Collector:
         codes = []
 
         def note(code, desc, src=""):
+            if code == "quarantine":
+                codes.append(code)
+                r["security_warning"] = desc
             if code in (
                 "challenge",
                 "access",
@@ -426,6 +528,10 @@ class Collector:
             elif focus and any(focused(x.get("source", "")) for x in r["supplements"]):
                 r["state"] = "attachment"
                 r["reason"] = focus + " 已存档，未请求正文"
+            elif "quarantine" in codes and not r["supplements"]:
+                r["state"] = "quarantine"
+                r["reason"] = r["security_warning"]
+                r["risk"] = r.get("excluded", "unsafe")
             elif "review" in codes:
                 r["state"] = "review"
             elif set(codes) & {"access", "challenge", "rate", "preview"}:
@@ -454,14 +560,28 @@ class Collector:
             attachments.report(folder, r, save)
             if r.get("main"):
                 r["reason"] = str(r["main"]["pages"]) + " 页 · 附件 " + r["attachment_summary"]
+            if r.get("excluded") and r["state"] != "quarantine":
+                r["excluded_warning"] = r.pop("security_warning", "")
             write_json(path, r)
             return r
 
         def try_main(data, src, kind, *, rechecking=False):
             try:
+                if b"%PDF-" not in data[:32] and (
+                    not src or not data[:1024].lstrip().lower().startswith((b"<", b"\xef\xbb\xbf<"))
+                ):
+                    quarantine.guard(self.root, data, "main.pdf")
                 info = inspect_pdf(
-                    data, r["doi"], r["title"], r.get("expected_pages", 0), identity=r.get("identity")
+                    data,
+                    r["doi"],
+                    r["title"],
+                    r.get("expected_pages", 0),
+                    identity=r.get("identity"),
                 )
+            except quarantine.Quarantined as e:
+                if e.saved:
+                    raise
+                quarantine.isolate(self.root, data, e.reason)
             except Problem as e:
                 error(e, src)
                 if e.code == "review":
@@ -482,7 +602,9 @@ class Collector:
                 backup = full.read_bytes()
                 save(folder / ("previous-" + sha(backup)[:12] + ".pdf"), backup)
             save(full, data)
-            r["main"] = dict(info, file="main.pdf", source=clean_url(src) if src else "", method=kind)
+            r["main"] = dict(
+                info, file="main.pdf", source=clean_url(src) if src else "", method=kind
+            )
             name = "review-" + info["sha256"][:12] + ".pdf"
             if name in r["candidates"]:
                 r["candidates"].remove(name)
@@ -493,6 +615,8 @@ class Collector:
         if manual:
             if not r["doi"] and not r["title"]:
                 raise Problem("input", "导入时请提供 DOI，或先查询文章链接")
+            if manual.suffix.casefold() == ".blocked" or ".quarantine" in manual.resolve().parts:
+                raise InboundError("unsafe_path")
             if manual.stat().st_size > LIMIT:
                 raise Problem("size", "文件超过 70 MiB")
             r["expected_pages"] = prev.get("expected_pages", 0)
@@ -555,6 +679,19 @@ class Collector:
                     try_main(data, at, "直接 PDF")
             else:
                 page = article_info(data, at)
+                try:
+                    for value in (
+                        page["title"],
+                        page["availability"],
+                        *page["refs"].values(),
+                        *page["si"].values(),
+                        *page["other"].values(),
+                    ):
+                        validate_text(value, multiline=True)
+                except InboundError:
+                    # The surrounding HTML can include a session or a signed URL.
+                    snippet = value[:8192] if isinstance(value, str) else ""
+                    quarantine.isolate(self.root, snippet.encode("utf-8", "replace"), "metadata")
                 if r["doi"] and page["doi"] and r["doi"] != page["doi"]:
                     note("mismatch", "文章页 DOI 不一致，忽略该页面", at)
                 else:
@@ -572,9 +709,12 @@ class Collector:
                     si.update(page["si"])
                     si.update(page["other"])
                     r["availability"] = page["availability"] or r["availability"]
-                    r["data_refs"] = [dict(label=v, url=clean_url(k)) for k, v in page["refs"].items()]
+                    r["data_refs"] = [
+                        dict(label=v, url=clean_url(k)) for k, v in page["refs"].items()
+                    ]
                     r["links"] = [
-                        {"label": label, "url": clean_url(link)} for link, label in page["other"].items()
+                        {"label": label, "url": clean_url(link)}
+                        for link, label in page["other"].items()
                     ][:40]
                     note("html", f"发现 {len(main)} 个正文入口，{len(si)} 个候选附件")
                     if page["preview"]:
@@ -585,6 +725,8 @@ class Collector:
                             else "网页显示订阅预览，单独检查 PDF",
                             at,
                         )
+        except quarantine.Quarantined:
+            raise
         except Problem as exc:
             error(exc, url)
         doi = r["doi"]
@@ -605,6 +747,8 @@ class Collector:
                 try:
                     data, _ = self.web.get(link)
                     try_main(data, link, kind)
+                except quarantine.Quarantined:
+                    raise
                 except Problem as exc:
                     error(exc, link)
 
@@ -620,6 +764,7 @@ class Collector:
             try:
                 alt, links, pmcid = open_locations(self.web, doi)
                 if alt and not r["title"]:
+                    validate_text(alt, multiline=True)
                     r["title"] = alt
                     recheck(r)
                 if pmcid:
@@ -637,9 +782,13 @@ class Collector:
                         si.update(dict.fromkeys(files["si"], "PMC 附件 PDF"))
                         si.update(dict.fromkeys(files["other"], "PMC 附件"))
                         r["links"] += [dict(label="PMC 其他附件", url=x) for x in files["other"]]
+                    except quarantine.Quarantined:
+                        raise
                     except Problem as exc:
                         error(exc, "https://pmc-oa-opendata.s3.amazonaws.com/")
                 attempt(links)
+            except quarantine.Quarantined:
+                raise
             except Problem as exc:
                 error(exc, "https://api.openalex.org/")
         if self.si:
@@ -669,12 +818,18 @@ class Collector:
                 raise
             if focus:
                 r["attachment_tasks"] += [
-                    dict(label=label, url=clean_url(u), status="仅链接", reason="本次仅获取 " + focus)
+                    dict(
+                        label=label, url=clean_url(u), status="仅链接", reason="本次仅获取 " + focus
+                    )
                     for u, label in all_links.items()
-                    if u not in si and not any(i.get("source") == clean_url(u) for i in r["supplements"])
+                    if u not in si
+                    and not any(i.get("source") == clean_url(u) for i in r["supplements"])
                 ]
             r["si_checked"] = (
-                not focus and got_html and all(t["status"] != "待补取" for t in r["attachment_tasks"])
+                not focus
+                and got_html
+                and not r.get("excluded")
+                and all(t["status"] != "待补取" for t in r["attachment_tasks"])
             )
         else:
             r["attachment_tasks"] = [
@@ -694,12 +849,29 @@ class Collector:
             for pos, item in enumerate(batch, 1):
                 if self.stop():
                     break
+                start = time.monotonic()
+                token = sha(item.encode("utf-8", "replace"))[:8]
                 name = item.split("?")[0][:220]
-                self.log(f"[{pos}/{len(batch)}] " + name)
+                self.log(f"[{pos}/{len(batch)}] 任务 {token}")
                 try:
                     r = self.one(item, manual)
                 except InterruptedError:
                     break
+                except (InboundError, quarantine.Quarantined) as e:
+                    if isinstance(e, InboundError):
+                        try:
+                            quarantine.isolate(
+                                self.root, item.encode("utf-8", "replace"), "metadata"
+                            )
+                        except quarantine.Quarantined as blocked:
+                            e = blocked
+                    r = dict(
+                        input="已拦截的内容",
+                        state="quarantine",
+                        reason=str(e),
+                        security_warning=str(e),
+                        risk=e.reason,
+                    )
                 except Exception as e:
                     code = e.code if isinstance(e, Problem) else "error"
                     r = {
@@ -712,6 +884,41 @@ class Collector:
                 fragment = item.partition("#")[2].upper()
                 target = fragment if re.fullmatch("MOESM[1-9][0-9]{0,3}", fragment) else None
                 r = dict(r, requested_target=target if "#" in item else "")
+                r["trace"] = token
+                counts = len(r.get("supplements", [])) + int(bool(r.get("main")))
+                warning = bool(r.get("security_warning") or r.get("excluded"))
+                detail = next(
+                    (
+                        x["code"]
+                        for x in reversed(r.get("events", []))
+                        if x["code"]
+                        in (
+                            "network",
+                            "access",
+                            "challenge",
+                            "rate",
+                            "busy",
+                            "corrupt",
+                            "notpdf",
+                            "review",
+                            "mismatch",
+                        )
+                    ),
+                    "",
+                )
+                diagnostics.emit(
+                    self.root,
+                    "local",
+                    "blocked" if warning else "paper",
+                    job=token,
+                    code=(r.get("risk") or r.get("excluded") or "quarantine")
+                    if warning
+                    else (r["state"] if r.get("main") else detail or r["state"]),
+                    ms=int(1000 * (time.monotonic() - start)),
+                    files=counts,
+                    pages=r.get("main", {}).get("pages", 0),
+                    warning=warning,
+                )
                 results.append(r)
                 write_json(runfile, results)
                 callback(r)
@@ -731,7 +938,9 @@ def cli():
     p.add_argument("--no-oa", action="store_true", help="不向 OpenAlex 查询公开版本")
     p.add_argument("--attach", type=Path, help="为一个指定 DOI 核验并导入本地 PDF")
     p.add_argument("--video", action="store_true", help="也下载媒体附件")
-    p.add_argument("--refresh", action="store_true", help="重新检查附件入口，保留已核验文件及站点冷却")
+    p.add_argument(
+        "--refresh", action="store_true", help="重新检查附件入口，保留已核验文件及站点冷却"
+    )
     p.add_argument(
         "--screen", nargs="+", type=Path, help="离线筛查指定 XLSX/CSV/TSV 文件，可传入多个文件"
     )
@@ -742,7 +951,9 @@ def cli():
 
         print(publish(opt.screen, opt.output, log=print))
         return 0
-    items = opt.items + (opt.input.read_text(encoding="utf-8-sig").splitlines() if opt.input else [])
+    items = opt.items + (
+        opt.input.read_text(encoding="utf-8-sig").splitlines() if opt.input else []
+    )
     if not items or (opt.attach and len(items) != 1):
         p.error("请提供条目，导入 PDF 时仅接受一个条目")
     results = Collector(

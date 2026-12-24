@@ -10,6 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import diagnostics
 from link_cli import configure, connect, settings
 from link_core import folder_of
 from link_key import new_code
@@ -88,11 +89,17 @@ class Window:
             style.map("Run.TButton", background=[("disabled", "#ADBFBC"), ("active", "#005A51")])
             style.configure("Treeview", background="white", fieldbackground="white", rowheight=32)
             style.configure("Treeview.Heading", background="#E1EBEF", padding=6)
-            style.map("Treeview", background=[("selected", "#CDEBE4")], foreground=[("selected", NAVY)])
+            style.map(
+                "Treeview", background=[("selected", "#CDEBE4")], foreground=[("selected", NAVY)]
+            )
             head = tk.Frame(w, bg=NAVY, padx=22, pady=12)
             head.pack(fill="x")
             tk.Label(
-                head, text="PaperBridge   /   Link", font=("Segoe UI", 18, "bold"), bg=NAVY, fg="white"
+                head,
+                text="PaperBridge   /   Link",
+                font=("Segoe UI", 18, "bold"),
+                bg=NAVY,
+                fg="white",
             ).pack(side="left")
             tk.Label(head, text="   " + VERSION, bg=NAVY, fg="#BFD5DF", font=("Segoe UI", 10)).pack(
                 side="left"
@@ -111,8 +118,13 @@ class Window:
         bar = row(0)
         ttk.Label(bar, text="本机角色  ", font=("Microsoft YaHei UI", 11, "bold")).pack(side="left")
         self.control = []
-        for label, code in [("发起端  ·  提交与收件", "client"), ("校内端  ·  获取与回传", "campus")]:
-            b = ttk.Radiobutton(bar, text=label, variable=self.role, value=code, command=self.switch)
+        for label, code in [
+            ("发起端  ·  提交与收件", "client"),
+            ("校内端  ·  获取与回传", "campus"),
+        ]:
+            b = ttk.Radiobutton(
+                bar, text=label, variable=self.role, value=code, command=self.switch
+            )
             b.pack(side="left", padx=9)
             self.control.append(b)
         self.toggle = ttk.Button(bar, text="保存并启动", style="Run.TButton", command=self.start)
@@ -183,12 +195,18 @@ class Window:
             c = ttk.Checkbutton(self.campus, text=text, variable=flag)
             c.pack(side="left", padx=(0, 16))
             self.control.append(c)
-        self.again = ttk.Button(self.campus, text="补发所选结果", command=lambda: self.enqueue("again"))
+        self.again = ttk.Button(
+            self.campus, text="补发所选结果", command=lambda: self.enqueue("again")
+        )
         self.again.pack(side="right")
         if workspace:
             ttk.Button(self.campus, text="本地处理所选", command=workspace.handle_campus).pack(
                 side="right", padx=5
             )
+            self.article_button = ttk.Button(
+                self.campus, text="打开原文网页", command=workspace.open_campus_article
+            )
+            self.article_button.pack(side="right")
         tools = row(3)
         ttk.Label(tools, textvariable=self.count, font=("Microsoft YaHei UI", 10, "bold")).pack(
             side="left"
@@ -197,7 +215,7 @@ class Window:
             tools,
             textvariable=self.mode,
             state="readonly",
-            values=("全部任务", "进行中", "需处理", "已取得", "连通测试"),
+            values=("全部任务", "进行中", "需处理", "安全拦截", "已取得", "连通测试"),
             width=10,
         )
         self.filter.pack(side="left", padx=8)
@@ -240,9 +258,9 @@ class Window:
         self.table.bind("<<TreeviewSelect>>", self.detail)
         area = ttk.Frame(paned)
         paned.add(area, weight=2)
-        ttk.Label(area, text="任务详情    /    正文来源、待处理原因及文件校验", foreground=MUTED).pack(
-            anchor="w", pady=(4, 3)
-        )
+        ttk.Label(
+            area, text="任务详情    /    正文来源、待处理原因及文件校验", foreground=MUTED
+        ).pack(anchor="w", pady=(4, 3))
         self.details = tk.Text(
             area,
             wrap="word",
@@ -299,8 +317,7 @@ class Window:
             )
         )
         self.table.delete(*self.table.get_children())
-        self.rows = {}
-        self.redraw()
+        self.populate([])
         self.generate.configure(state="normal" if client else "disabled")
 
     def pair_dialog(self):
@@ -319,7 +336,9 @@ class Window:
             body, text="1    在另一台电脑中填入本机设备 ID", font=("Microsoft YaHei UI", 11, "bold")
         ).pack(anchor="w")
         own_var = tk.StringVar(value=own)
-        first = ttk.Entry(body, textvariable=own_var, font=("Consolas", 11), width=67, state="readonly")
+        first = ttk.Entry(
+            body, textvariable=own_var, font=("Consolas", 11), width=67, state="readonly"
+        )
         first.pack(fill="x", pady=8)
 
         def copy_id():
@@ -409,7 +428,9 @@ class Window:
         for b in [self.ping, self.send, self.again, self.refresh]:
             b.configure(state="normal" if on else "disabled")
         self.toggle.configure(
-            state="normal", text="停止" if on else "保存并启动", command=self.halt if on else self.start
+            state="normal",
+            text="停止" if on else "保存并启动",
+            command=self.halt if on else self.start,
         )
 
     def start(self):
@@ -433,6 +454,8 @@ class Window:
             self.show_code()
         self.tasks = queue.Queue()
         self.stop.clear()
+        # A new pairing may not share any of the previous channel's local task history.
+        self.populate([])
         self.active(True)
         self.status.set("正在检查配置…")
         self.worker = threading.Thread(target=self.loop, args=(cfg,), daemon=True)
@@ -450,7 +473,7 @@ class Window:
             arg = self.input.get("1.0", "end").splitlines()
         if kind == "again":
             jid = self.table.focus()
-            if not jid or self.rows[jid]["item"] == "ping":
+            if not jid or self.rows[jid]["item"] == "ping" or self.rows[jid]["stage"] != "done":
                 return messagebox.showinfo("补发", "请选择一条已处理的论文。")
             if not messagebox.askokcancel(
                 "补发所选结果",
@@ -464,6 +487,7 @@ class Window:
     def loop(self, cfg):
         log = lambda msg: self.mail.put(("log", msg))
         service = None
+        role = cfg["role"]
         try:
             bridge = connect(
                 self.home,
@@ -477,7 +501,10 @@ class Window:
                 pending.start()
                 service = pending
             configure(self.home, cfg)
-            self.mail.put(("started", bridge.mail.tag + (" · 正在连接" if service else " · 共享目录")))
+            diagnostics.emit(self.home, role, "started", code="sync")
+            self.mail.put(
+                ("started", bridge.mail.tag + (" · 正在连接" if service else " · 共享目录"))
+            )
             kind, arg = "tick", None
             log("已启动。两端短编号应相同，收到“双向连通”才表明实际传输成功。")
             while not self.stop.is_set():
@@ -495,12 +522,20 @@ class Window:
                         bridge.tick()
                     self.mail.put(("rows", bridge.rows()))
                 except (ValueError, RuntimeError, OSError) as exc:
-                    log("请检查 · " + str(exc)[:180])
+                    diagnostics.emit(
+                        self.home,
+                        role,
+                        "failed",
+                        code=getattr(exc, "code", type(exc).__name__),
+                        warning=True,
+                    )
+                    log("警告 · " + str(exc)[:180])
                 try:
                     kind, arg = self.tasks.get(timeout=5)
                 except queue.Empty:
                     kind, arg = "tick", None
         except Exception as exc:
+            diagnostics.emit(self.home, role, "failed", code=type(exc).__name__, warning=True)
             self.mail.put(("error", str(exc)[:220]))
         finally:
             if service:
@@ -508,9 +543,11 @@ class Window:
                     service.stop()
                 except Exception:
                     log("未确认独立同步实例已停止，请检查任务管理器。")
+            diagnostics.emit(self.home, role, "stopped", code="sync")
             self.mail.put(("stopped", None))
 
     def poll(self):
+        changed = False
         while not self.mail.empty():
             kind, arg = self.mail.get()
             if kind in ("started", "connection"):
@@ -521,17 +558,24 @@ class Window:
                 )
             elif kind == "log":
                 self.activity.set(arg)
+                if self.workspace and arg.startswith(("安全警告", "警告")):
+                    self.workspace.mark_warning()
             elif kind == "update":
                 self.rows[arg["id"]] = arg
-                self.redraw()
+                changed = True
             elif kind == "rows":
-                self.populate(arg)
+                self.rows = {j["id"]: j for j in arg}
+                changed = True
             elif kind == "error":
                 self.activity.set("未能运行 · " + arg)
+                if self.workspace:
+                    self.workspace.mark_warning()
             elif kind == "stopped":
                 self.worker = None
                 self.active(False)
                 self.status.set("已停止")
+        if changed:
+            self.refresh_tables()
         if self.closing and self.worker is None:
             self.w.destroy()
         else:
@@ -539,6 +583,14 @@ class Window:
 
     def populate(self, rows):
         self.rows = {j["id"]: j for j in rows}
+        self.refresh_tables()
+
+    def refresh_tables(self):
+        # Project the current channel, never the filtered table or raw mailbox files.
+        if self.workspace:
+            self.workspace.local.sync_campus(
+                self.rows.values() if self.role.get() == "campus" else ()
+            )
         self.redraw()
 
     def redraw(self):
@@ -551,11 +603,19 @@ class Window:
                 q
                 and q
                 not in " ".join(
-                    [j["id"], j["item"], manifest.get("title", ""), summary_text(j), transfer_label(j)]
+                    [
+                        j["id"],
+                        j["item"],
+                        manifest.get("title", ""),
+                        summary_text(j),
+                        transfer_label(j),
+                    ]
                 ).casefold()
             ):
                 continue
             if mode == "已取得" and not file_count(j):
+                continue
+            if mode == "安全拦截" and j["stage"] != "quarantined" and not j.get("excluded"):
                 continue
             if mode == "连通测试" and j["item"] != "ping":
                 continue
@@ -594,9 +654,17 @@ class Window:
 
     def detail(self, event=None):
         row = self.rows.get(self.table.focus())
-        text = detail_text(row, self.role.get()) if row else "选择一项任务查看详情。双击可打开本地目录。"
+        text = (
+            detail_text(row, self.role.get())
+            if row
+            else "选择一项任务查看详情。双击可打开本地目录。"
+        )
         if text != self.last_detail:
-            at = self.details.yview()[0] if row and row["id"] == getattr(self, "last_id", None) else 0
+            at = (
+                self.details.yview()[0]
+                if row and row["id"] == getattr(self, "last_id", None)
+                else 0
+            )
             self.details.configure(state="normal")
             self.details.delete("1.0", "end")
             self.details.insert("end", text)
@@ -616,6 +684,9 @@ class Window:
 
     def open_folder(self, event=None):
         row = self.rows.get(self.table.focus())
+        if row and (row.get("stage") == "quarantined" or row.get("risk") or row.get("issue")):
+            self.activity.set("此任务未通过检查，已禁用打开目录。请查看警告与日志。")
+            return
         try:
             base = Path((row or {}).get("local_root", self.path.get())).resolve(strict=True)
             if not self.path.get() or not base.is_dir():
@@ -694,7 +765,9 @@ def selftest(w):
             folder=folder,
             state="manual",
             supplements=[
-                dict(file=name, bytes=len(buf), sha256=digest, source="https://example.org/data.csv")
+                dict(
+                    file=name, bytes=len(buf), sha256=digest, source="https://example.org/data.csv"
+                )
             ],
         )
         client.submit([item])

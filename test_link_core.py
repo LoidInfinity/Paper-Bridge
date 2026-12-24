@@ -11,10 +11,11 @@ from unittest.mock import patch
 from link_core import Bridge, job_of, lock_worker
 from link_wire import MAX_AGE, canonical
 from paperbridge import record, sha, slug, write_json
+from test_rc4_identity import BODY, document
 
 DOI = "10.1234/bridge-demo"
 TARGET = "https://www.nature.com/articles/s43018-023-00671-3#MOESM33"
-PDF = b"synthetic document for transport testing"
+PDF = document([(20, 700, "Synthetic document for transport testing")], [(20, 700, BODY)])
 CSV = b"group,value\nA,1\nB,3\n"
 
 
@@ -53,7 +54,7 @@ class BridgeTest(unittest.TestCase):
             file="main.pdf",
             sha256=sha(PDF),
             bytes=len(PDF),
-            pages=3,
+            pages=2,
             source="" if manual else "https://publisher.example/full.pdf",
             method="手动导入" if manual else "直接 PDF",
         )
@@ -92,6 +93,22 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.client_record(jid), original)
         self.assertNotIn(jid + ".r0002", self.client.mail.names())
         self.collector.assert_not_called()
+
+    def test_incomplete_transfer_expires_and_can_still_finish_if_file_arrives(self):
+        self.prepare_files()
+        (jid,) = self.client.submit([DOI])
+        self.campus.tick()
+        part = self.client.mail.path(jid + ".r0001.000")
+        pending = self.root / "pending"
+        part.rename(pending)
+        self.client.tick()
+        self.assertEqual(self.client_record(jid)["stage"], "waiting")
+        with patch("link_core.time.time", return_value=time.time() + MAX_AGE + 10):
+            self.client.tick()
+            self.assertEqual(self.client_record(jid)["stage"], "expired")
+            pending.rename(part)
+            self.client.tick()
+            self.assertEqual(self.client_record(jid)["stage"], "done")
 
     def test_invalid_and_duplicate_submission(self):
         self.assertEqual(canonical("doi: 10.1234/Bridge-Demo"), DOI)
@@ -303,7 +320,9 @@ class BridgeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.client.mail.path("../metadata.json")
         with self.assertRaises(ValueError):
-            Bridge("client", self.exchange, self.exchange / "private", self.client.library, self.key)
+            Bridge(
+                "client", self.exchange, self.exchange / "private", self.client.library, self.key
+            )
         with self.assertRaises(RuntimeError), lock_worker(self.campus.library):
             self.campus.tick()
         self.collector.assert_not_called()

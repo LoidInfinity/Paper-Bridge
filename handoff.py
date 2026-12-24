@@ -9,13 +9,65 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from link_core import folder_of
 from link_payload import _verify, check_result
 from link_wire import ID, MAX_JSON, broken_link, canonical, read_limited
-from sources import Problem, parse_input
+from paperbridge import STATUS
+from sources import Problem, doi_url, parse_input
 
 
 def overlap(a: Path, b: Path) -> bool:
     """Compare both directions after resolving relative paths and Windows aliases."""
     left, right = Path(a).expanduser().resolve(), Path(b).expanduser().resolve()
     return left.is_relative_to(right) or right.is_relative_to(left)
+
+
+def campus_url(row):
+    """Revalidate a claimed campus request. Never follow a URL from a result or PDF."""
+    if (
+        not isinstance(row, dict)
+        or row.get("role", "campus") != "campus"
+        or row.get("stage") not in ("running", "sending", "done")
+        or row.get("issue")
+        or row.get("risk")
+        or row.get("security_warning")
+        or not isinstance(row.get("id"), str)
+        or not ID.fullmatch(row["id"])
+        or type(row.get("when")) is not int
+        or type(row.get("rev")) is not int
+        or not 0 <= row["rev"] <= 9999
+    ):
+        return ""
+    item = row.get("item")
+    try:
+        if item == "ping" or canonical(item) != item:
+            return ""
+        packet = row.get("outbox", {})
+        if not isinstance(packet, dict) or packet.get("alert"):
+            return ""
+        for manifest in (row.get("result"), packet.get("result")):
+            if manifest is not None:
+                check_result(item, manifest)
+                if manifest["state"] == "quarantine":
+                    return ""
+        # canonical only accepts DOI strings and exact public Nature MOESM permalinks.
+        return item if item.startswith("https://www.nature.com/articles/") else doi_url(item)
+    except (ValueError, TypeError, KeyError, Problem):
+        return ""
+
+
+def campus_preview(row):
+    """A display-only projection, intentionally missing local paths and executable actions."""
+    if not campus_url(row):
+        return None
+    result = row.get("result") or {}
+    doi, _, _ = parse_input(row["item"])
+    target = row["item"].partition("#")[2]
+    status = {"running": "正在获取", "sending": "正在回传", "done": "查看回执"}[row["stage"]]
+    return (
+        STATUS.get(result.get("state"), status),
+        result.get("title") or "—",
+        doi + ("#" + target if target else ""),
+        result.get("main", {}).get("pages", "—"),
+        len(result["supplements"]) if result else "—",
+    )
 
 
 def _bridge_item(line):
@@ -42,7 +94,9 @@ def _bridge_item(line):
         try:
             return canonical(url._replace(query="").geturl()) if url.fragment else canonical(line)
         except ValueError:
-            raise ValueError("无法保留此定位标记，请核对 Nature #MOESM 编号或明确填写 DOI。") from None
+            raise ValueError(
+                "无法保留此定位标记，请核对 Nature #MOESM 编号或明确填写 DOI。"
+            ) from None
     if (
         host.endswith(".nature.com")
         and "/articles/" in path
@@ -146,7 +200,9 @@ def received_tables(row: dict) -> list[Path]:
                 try:
                     _verify(path, entry)
                 except ValueError:
-                    raise ValueError("表格路径、大小或 SHA-256 校验失败，请重新核对收件。") from None
+                    raise ValueError(
+                        "表格路径、大小或 SHA-256 校验失败，请重新核对收件。"
+                    ) from None
                 paths.append(path)
     except (OSError, TypeError, RuntimeError, Problem, UnicodeError, json.JSONDecodeError):
         raise ValueError("无法读取原收件清单或表格，请检查文件是否完整。") from None

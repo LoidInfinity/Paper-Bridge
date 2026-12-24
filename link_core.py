@@ -8,7 +8,10 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from attachments import CAP, MAX_FILES
+import diagnostics
+import quarantine
+from attachments import CAP, MAX_FILES, inspect_file
+from inbound import InboundError
 from link_details import has_pdf_candidate, make_details, validate_details
 from link_payload import check_result, export_result
 from link_wire import (
@@ -22,8 +25,17 @@ from link_wire import (
     separate,
     validate_job,
 )
-from paperbridge import STATUS, Collector, record, save, sha, slug, write_json
-from sources import LIMIT, parse_input
+from paperbridge import (
+    STATUS,
+    Collector,
+    inspect_pdf,
+    record,
+    save,
+    sha,
+    slug,
+    write_json,
+)
+from sources import LIMIT, Problem, parse_input
 
 NOTICES = {
     "pong": "双向连通",
@@ -40,7 +52,24 @@ STAGES = {
     "done": "已回执",
     "paused": "已中断",
     "expired": "任务过期",
+    "quarantined": "安全拦截",
 }
+
+
+def check_content(library, data, name, meta):
+    """Check even authenticated parts. A digest proves equality, not file safety."""
+    if not data.startswith(b"%PDF-"):
+        quarantine.guard(library, data, name)
+    try:
+        info = inspect_file(data, name, {}, inspect_pdf)
+        if name == "main.pdf" and info.get("pages") != meta.get("pages"):
+            quarantine.isolate(library, data, "pdf_invalid")
+    except quarantine.Quarantined as exc:
+        if exc.saved:
+            raise
+        quarantine.isolate(library, data, exc.reason)
+    except (Problem, ValueError, OverflowError, RuntimeError):
+        quarantine.isolate(library, data, "pdf_invalid" if name.endswith(".pdf") else "file_type")
 
 
 def job_of(row):
@@ -83,7 +112,12 @@ def describe(manifest, count, details=None):
 
 def progress(files, ready):
     sizes = [x["bytes"] for _, x in sorted(files.items())]
-    return {"total": len(sizes), "ready": ready, "bytes": sum(sizes), "ready_bytes": sum(sizes[:ready])}
+    return {
+        "total": len(sizes),
+        "ready": ready,
+        "bytes": sum(sizes),
+        "ready_bytes": sum(sizes[:ready]),
+    }
 
 
 def matches_revision(packet, job, rev):
@@ -131,7 +165,9 @@ class Bridge:
         self.role = role
         self.home = Path(home).resolve()
         self.library = Path(library).resolve()
-        program = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+        program = (
+            Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+        )
         separate(Path(exchange), self.home, self.library)
         if program.is_relative_to(Path(exchange).resolve()):
             raise ValueError("请将程序放在交换目录以外，避免同步程序及配置")
@@ -165,6 +201,34 @@ class Bridge:
         row.update(stage=stage, **updates)
         row["updated_at"] = int(time.time())
         write_json(self.path(row["id"]), row)
+        transfer = row.get("transfer") or {}
+        diagnostics.emit(
+            self.home,
+            self.role,
+            "stage",
+            job=row["id"],
+            code=stage,
+            rev=row["rev"],
+            files=transfer.get("ready", 0),
+            size=transfer.get("ready_bytes", 0),
+            ms=max(0, row["updated_at"] - row["when"]) * 1000,
+            warning=bool(row.get("issue") or stage in ("quarantined", "expired")),
+        )
+        if stage == "done" and "result" in updates and row.get("result"):
+            result = row["result"]
+            issues = (row.get("details") or {}).get("issues") or []
+            code = result["state"] if result.get("main") or not issues else issues[0]
+            diagnostics.emit(
+                self.home,
+                self.role,
+                "paper",
+                job=row["id"],
+                code=code,
+                rev=row["rev"],
+                pages=result.get("main", {}).get("pages", 0),
+                files=transfer.get("ready", 0),
+                warning=bool(row.get("excluded")),
+            )
         self.changed(dict(row))
 
     def rows(self):
@@ -194,7 +258,8 @@ class Bridge:
         active = {
             j["item"]: j
             for j in self.rows()
-            if j["stage"] in ("new", "sent", "seen", "waiting") and j["when"] >= time.time() - MAX_AGE
+            if j["stage"] in ("new", "sent", "seen", "waiting")
+            and j["when"] >= time.time() - MAX_AGE
         }
         for item in tasks:
             if item != "ping" and item in active:
@@ -212,8 +277,28 @@ class Bridge:
 
     def report_once(self, identifier, exc):
         if identifier not in self.bad:
-            self.log(f"{identifier[:8]} · 暂未处理，等待同步或检查配对与权限（{type(exc).__name__}）")
+            code = getattr(exc, "code", type(exc).__name__)
+            diagnostics.emit(
+                self.home, self.role, "invalid", job=identifier[:8], code=code, warning=True
+            )
+            self.log(f"警告 · {identifier[:8]} · 暂未处理，等待同步或检查配对与权限（{code}）")
             self.bad.add(identifier)
+
+    def block_packet(self, name, exc):
+        """Preserve the encrypted envelope privately, never copy its contents into a row."""
+        if ("blocked", name) in self.bad:
+            return
+        self.bad.add(("blocked", name))
+        try:
+            data = read_limited(self.mail.path(name), 512 * 1024 + 32)
+            quarantine.isolate(self.home, data, "packet")
+        except (OSError, ValueError, quarantine.Quarantined):
+            pass
+        self.warn(name[:8], exc.code)
+
+    def warn(self, job, code):
+        diagnostics.emit(self.home, self.role, "blocked", job=job, code=code, warning=True)
+        self.log(f"安全警告 · {job[:8]} · 已拦截可疑内容，详情见警告与日志。")
 
     def tick(self):
         if self.role == "client":
@@ -252,12 +337,21 @@ class Bridge:
                 return
         tasks = []
         for name in sorted(names):
-            if not name.endswith(".ask") or self.path(name[:32]).exists():
+            if (
+                not name.endswith(".ask")
+                or ("blocked", name) in self.bad
+                or self.path(name[:32]).exists()
+            ):
                 continue
             try:
                 request = self.mail.receive(name, 4096)
                 validate_job(request, name[:32])
                 tasks.append(request)
+            except InboundError as exc:
+                if exc.dangerous:
+                    self.block_packet(name, exc)
+                else:
+                    self.report_once(name, exc)
             except (ValueError, TypeError, OSError) as exc:
                 self.report_once(name, exc)
         if not tasks or self.stop():
@@ -268,7 +362,7 @@ class Bridge:
         if row["item"] == "ping":
             self.offer(row, notice="pong")
             return
-        self.log("校内端开始处理 " + row["item"])
+        self.log("校内端开始处理 " + row["id"][:8])
 
         def on_log(line):
             if line.startswith(("复用已核验文件", "复用指定附件")):
@@ -293,6 +387,14 @@ class Bridge:
     def offer(self, row, recording=None, notice="", manual=False, resend=False):
         """Save a local, sanitized outbox. A sync failure never triggers a new download."""
         manifest = None
+        alert = None
+        if recording and (
+            recording.get("security_warning") or recording.get("state") == "quarantine"
+        ):
+            alert = recording.get("risk") or "unsafe"
+            if not isinstance(alert, str) or alert not in quarantine.REASONS:
+                alert = "unsafe"
+            recording, notice = None, "error"
         if recording is not None:
             try:
                 manifest, paths = export_result(
@@ -300,6 +402,13 @@ class Bridge:
                 )
                 if set(check_result(row["item"], manifest)) != set(paths):
                     raise ValueError("文件与清单不一致")
+            except InboundError as exc:
+                if exc.dangerous:
+                    alert = "metadata"
+                elif manual:
+                    raise
+                self.report_once(row["id"], exc)
+                manifest, notice = None, "error"
             except (ValueError, OSError, TypeError, KeyError) as exc:
                 self.log("校内文件核对未通过 · " + str(exc)[:160])
                 if manual:
@@ -307,6 +416,9 @@ class Bridge:
                 manifest = None
                 notice = "error"
         details = None
+        excluded = recording.get("excluded") if manifest and recording else None
+        if not isinstance(excluded, str) or excluded not in quarantine.REASONS:
+            excluded = None
         if manifest is not None:
             try:
                 details = make_details(
@@ -326,7 +438,9 @@ class Bridge:
                 "result": manifest,
                 "notice": notice,
                 "details": details,
-                "receipt": uuid.uuid4().hex,
+                "receipt": None if alert else uuid.uuid4().hex,
+                **({"alert": alert} if alert else {}),
+                **({"excluded": excluded} if excluded else {}),
             },
             confirmed_at=None,
             transfer=None,
@@ -370,15 +484,24 @@ class Bridge:
                     raise ValueError("本地文献缺失") from exc
                 if len(data) != meta["bytes"] or sha(data) != meta["sha256"]:
                     raise ValueError("文件内容已变更")
+                check_content(self.library, data, name, meta)
                 self.mail.put(base + f".{n:03d}", data)
                 del data
                 self.store(row, "sending", transfer=progress(files, n + 1))
+        except quarantine.Quarantined as exc:
+            packet = {"result": None, "notice": "error", "alert": exc.reason}
+            files, manifest = {}, None
         except ValueError as exc:
             self.log(str(exc))
             packet = {"result": None, "notice": "error", "receipt": uuid.uuid4().hex}
             files = {}
             manifest = None
         self.mail.send(base, {"job": job_of(row), "rev": rev, **packet})
+        if packet.get("alert"):
+            self.block_job(row, rev, packet["alert"])
+            return
+        if packet.get("excluded"):
+            self.warn(row["id"], packet["excluded"])
         text = (
             NOTICES[packet["notice"]]
             if packet["notice"]
@@ -395,9 +518,31 @@ class Bridge:
             result=manifest,
             details=packet.get("details"),
             receipt=packet.get("receipt"),
+            excluded=packet.get("excluded"),
             transfer=progress(files, len(files)),
         )
         self.log(row["id"][:8] + " · " + text)
+
+    def block_job(self, row, rev, code):
+        self.warn(row["id"], code)
+        row.pop("outbox", None)
+        row.pop("manual_pending", None)
+        message = "安全拦截 · " + quarantine.REASONS.get(code, "内容存在风险")
+        self.store(
+            row,
+            "quarantined",
+            rev=rev,
+            summary=message,
+            issue=message,
+            risk=code,
+            dest="",
+            result=None,
+            details=None,
+            transfer=None,
+            finished_at=int(time.time()),
+            ack_pending=None,
+            receipt=None,
+        )
 
     def resend(self, jid, manual=False):
         if self.role != "campus":
@@ -425,7 +570,8 @@ class Bridge:
         base = f"{row['id']}.r{row['rev']:04d}"
         try:
             self.mail.send(
-                base + ".ack", {"job": job_of(row), "rev": row["rev"], "receipt": row["ack_pending"]}
+                base + ".ack",
+                {"job": job_of(row), "rev": row["rev"], "receipt": row["ack_pending"]},
             )
             self.store(row, "done", ack_pending=None)
         except (OSError, ValueError) as exc:
@@ -460,7 +606,10 @@ class Bridge:
             try:
                 if row.get("ack_pending"):
                     self.acknowledge(row)
-                if row["stage"] in ("new", "sent") and row["when"] < time.time() - MAX_AGE:
+                if (
+                    row["stage"] in ("new", "sent", "seen", "waiting")
+                    and row["when"] < time.time() - MAX_AGE
+                ):
                     self.store(row, "expired")
                 elif row["stage"] == "new":
                     self.send(row)
@@ -489,12 +638,27 @@ class Bridge:
                         self.accept(row, rev)
                         break
                     except FileNotFoundError:
-                        self.store(row, "waiting")
+                        if row["stage"] != "expired":
+                            self.store(row, "waiting")
                         break
+                    except quarantine.Quarantined as exc:
+                        self.block_job(row, rev, exc.reason)
+                        break
+                    except InboundError as exc:
+                        if exc.dangerous:
+                            self.block_packet(jid + f".r{rev:04d}", exc)
+                            self.block_job(row, rev, "packet")
+                            break
+                        if row["stage"] != "expired":
+                            self.store(row, "waiting", issue="回执格式未通过检查，等待同步或补发。")
+                        self.report_once(jid + str(rev), exc)
                     except (ValueError, TypeError, KeyError) as exc:
-                        self.store(
-                            row, "waiting", issue="回执或文件校验未通过，请等待同步或请校内端补发。"
-                        )
+                        if row["stage"] != "expired":
+                            self.store(
+                                row,
+                                "waiting",
+                                issue="回执或文件校验未通过，请等待同步或请校内端补发。",
+                            )
                         self.report_once(jid + str(rev), exc)
             except (ValueError, TypeError, OSError) as exc:
                 self.report_once(jid, exc)
@@ -506,6 +670,9 @@ class Bridge:
             raise ValueError("回执不匹配")
         notice = packet["notice"]
         manifest = packet["result"]
+        if packet.get("alert") and row["item"] != "ping":
+            self.block_job(row, rev, packet["alert"])
+            return
         receipt = packet.get("receipt")
         if receipt is not None and (not isinstance(receipt, str) or not ID.fullmatch(receipt)):
             raise ValueError("签收标识无效")
@@ -529,7 +696,8 @@ class Bridge:
             # Responses and content may be synced in either order. Never publish partial results.
             arrived = self.track(base, [x["bytes"] for _, x in sorted(files.items())])
             if arrived["ready"] != len(files):
-                self.store(row, "waiting", transfer=arrived, issue="")
+                if row["stage"] != "expired":
+                    self.store(row, "waiting", transfer=arrived, issue="")
                 return
             dest_name = folder_of(row["item"]) + "-" + base
             dest = self.library / dest_name
@@ -544,16 +712,25 @@ class Bridge:
                         data = self.mail.get(base + f".{n:03d}", meta["bytes"])
                         if sha(data) != meta["sha256"] or len(data) != meta["bytes"]:
                             raise ValueError("收件内容校验未通过")
+                        check_content(self.library, data, name, meta)
                         save(staging / name, data)
                         del data
                     write_json(staging / "metadata.json", manifest)
                     staging.rename(dest)
-            elif record(dest / "metadata.json") != manifest or any(
-                sha(read_limited(dest / name, meta["bytes"])) != meta["sha256"]
-                for name, meta in files.items()
-            ):
-                raise ValueError("本地已存在其他同名内容，未覆盖")
+            else:
+                if (
+                    broken_link(dest / "metadata.json")
+                    or record(dest / "metadata.json") != manifest
+                ):
+                    raise ValueError("本地已存在其他同名内容，未覆盖")
+                for name, meta in files.items():
+                    data = read_limited(dest / name, meta["bytes"])
+                    if (dest / name).stat().st_nlink != 1 or sha(data) != meta["sha256"]:
+                        raise ValueError("本地已存在其他同名内容，未覆盖")
+                    check_content(self.library, data, name, meta)
             text = describe(manifest, len(files), details)
+        if packet.get("excluded"):
+            self.warn(row["id"], packet["excluded"])
         self.store(
             row,
             "done",
@@ -567,6 +744,8 @@ class Bridge:
             finished_at=int(time.time()),
             ack_pending=receipt,
             issue="",
+            risk=None,
+            excluded=packet.get("excluded"),
         )
         self.acknowledge(row)
         self.log(row["id"][:8] + " · " + text)

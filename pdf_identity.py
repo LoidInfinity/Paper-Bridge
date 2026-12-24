@@ -25,6 +25,30 @@ def _ordered_text(textpage):
     return "\n".join("".join(c for _, _, c in sorted(row)) for _, row in rows)
 
 
+def numbered_body(doi, expected, count, extract, has_graphics):
+    """Prove the entire numbered article precedes appended graphical reporting forms."""
+    if not doi or not 2 <= expected <= 80 or not expected < count <= expected + 16:
+        return False
+    folios = re.compile(r"\b(\d{1,6})\s*[-–—]\s*(\d{1,6})\s+(\d{1,6})\b")
+    first = None
+    for index in range(expected):
+        text = extract(index)
+        head = text[:580].lower()
+        match = folios.search(head)
+        if (
+            not match
+            or len(text.strip()) < 80
+            or not re.search(r"doi\.org/" + re.escape(doi.lower()) + r"(?![\w./-])", head)
+        ):
+            return False
+        start, end, current = map(int, match.groups())
+        if first is None:
+            first = start
+        if start != first or end != first + expected - 1 or current != first + index:
+            return False
+    return all(has_graphics(i) for i in range(expected, count))
+
+
 def layout_title(doc, title):
     """Require *both* an exact embedded title and matching text at first-page coordinates."""
     target = norm(title)

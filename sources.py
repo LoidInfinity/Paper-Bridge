@@ -100,7 +100,9 @@ def parse_input(item):
         )
         doi = re.sub(r"(?:\.pdf|/pdf|/full|/meta)$", "", m[1], flags=re.I).lower() if m else ""
         if not doi and host(item).endswith(".nature.com") and "/articles/" in path:
-            doi = "10.1038/" + path.split("/articles/")[1].split("/")[0].removesuffix(".pdf").lower()
+            doi = (
+                "10.1038/" + path.split("/articles/")[1].split("/")[0].removesuffix(".pdf").lower()
+            )
         if not doi and "plos.org" in host(item):
             doi = dict(parse_qsl(u.query)).get("id", "").lower()
         return doi if DOI.fullmatch(doi) else "", item, ""
@@ -203,7 +205,9 @@ class Web:
                     exc.site_url = url
                     raise exc
                 start = time.monotonic()
-                with self.session.get(url, stream=True, allow_redirects=False, timeout=(6, 14)) as r:
+                with self.session.get(
+                    url, stream=True, allow_redirects=False, timeout=(8, 28)
+                ) as r:
                     if r.is_redirect:
                         url = urljoin(url, r.headers["location"])
                         continue
@@ -248,7 +252,9 @@ class Web:
 
 
 def crossref_title(web, title):
-    results = web.json(CR + "?" + urlencode({"query.title": title, "rows": 5, "select": "DOI,title"}))
+    results = web.json(
+        CR + "?" + urlencode({"query.title": title, "rows": 5, "select": "DOI,title"})
+    )
     items = results["message"]["items"]
     title_of = lambda x: BeautifulSoup((x.get("title") or [""])[0], "html.parser").get_text()
     exact = {i["DOI"].lower() for i in items if norm(title_of(i)) == norm(title)}
@@ -353,6 +359,7 @@ def article_info(data, url):
         return ""
 
     title = meta("citation_title", "dc.title", "og:title")
+    title = re.sub("[\u200b\u200e\u200f\ufeff]", "", title)
     doi = meta("citation_doi", "dc.identifier", "prism.doi")
     match = DOI.search(doi)
     doi = match[0].lower() if match else ""
@@ -364,8 +371,10 @@ def article_info(data, url):
     )
     main, supp, other = {}, {}, {}
     availability, refs = data_section(soup, url)
+    availability = re.sub("[\u200b\u200e\u200f\ufeff]", "", availability)
 
     def add(dest, href, kind):
+        kind = re.sub("[\u200b\u200e\u200f\ufeff]", "", kind)
         try:
             absolute = urljoin(url, href).split("#")[0]
         except ValueError:
@@ -399,7 +408,8 @@ def article_info(data, url):
         ):
             continue
         if re.search(
-            r"facebook\.com/|linkedin\.com/|twitter\.com/|/plos-thesaurus/|/share\?|/sharing/", short
+            r"facebook\.com/|linkedin\.com/|twitter\.com/|/plos-thesaurus/|/share\?|/sharing/",
+            short,
         ):
             continue
         if a.find_parent(

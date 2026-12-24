@@ -69,13 +69,16 @@ def public_rows(bridge, ids):
         item["status"] = row.get("summary") if row["stage"] == "done" else STAGES[row["stage"]]
         item.update(
             phase=phase(row, bridge.role),
+            risk=row.get("risk") or None,
             elapsed_seconds=elapsed(row),
             progress=row.get("transfer"),
             issue=row.get("issue") or None,
         )
         if row.get("result"):
             m = row["result"]
-            item.update(title=m["title"], state=m["state"], file_transfer=m["files"], files=items(m))
+            item.update(
+                title=m["title"], state=m["state"], file_transfer=m["files"], files=items(m)
+            )
         if row.get("details"):
             item.update(details=row["details"], explanation=format_details(row["details"]))
         if row.get("dest"):
@@ -85,7 +88,9 @@ def public_rows(bridge, ids):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PaperBridge Link · 本机发起端，用图形界面配对后运行")
+    parser = argparse.ArgumentParser(
+        description="PaperBridge Link · 本机发起端，用图形界面配对后运行"
+    )
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("action", choices=("send", "ping", "pull", "status"))
     parser.add_argument("items", nargs="*", help="send 后填写 DOI；pull 或 status 后可填任务 ID")
@@ -112,7 +117,7 @@ def main():
             or (
                 rows
                 and (not ids or len(rows) == len(set(ids)))
-                and all(r["stage"] in ("done", "expired") for r in rows)
+                and all(r["stage"] in ("done", "expired", "quarantined") for r in rows)
             )
         ):
             break

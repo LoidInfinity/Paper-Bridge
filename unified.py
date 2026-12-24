@@ -1,16 +1,20 @@
 """One desktop, with independent local collection and paired transfer queues."""
 
 import sys
+import time
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import messagebox
 
-from handoff import bridge_inputs, overlap, received_tables
+from handoff import bridge_inputs, campus_url, overlap, received_tables
 from link_cli import app_folder
 from link_core import folder_of
 from link_desktop import Window, selftest
 from link_wire import broken_link
+from log_panel import LogPanel
 from paperbridge import LIB, STATUS, record, write_json
+from sources import parse_input
 from update_ui import UpdatePanel
 from version import VERSION
 
@@ -38,7 +42,15 @@ def _clean_path(value):
 
 class Workspace:
     def __init__(
-        self, root, desk, *, home=None, library=LIB, product="PaperBridge", initial=None, updates=True
+        self,
+        root,
+        desk,
+        *,
+        home=None,
+        library=LIB,
+        product="PaperBridge",
+        initial=None,
+        updates=True,
     ):
         self.root = root
         self.home = home if home is not None else app_folder()
@@ -96,6 +108,23 @@ class Workspace:
             b.pack(side="left", padx=2)
             self.nav[k] = b
         self.updates = UpdatePanel(root, head, product, self.busy) if updates else None
+        self.logs = None
+        self.log_button = tk.Button(
+            head,
+            text="警告与日志",
+            command=self.show_logs,
+            relief="flat",
+            borderwidth=0,
+            font=("Microsoft YaHei UI", 10),
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            bg="#25455A",
+            fg="white",
+            activebackground="#216B72",
+            activeforeground="white",
+        )
+        self.log_button.pack(side="right", padx=6)
         signals = tk.Frame(head, bg=NAVY)
         signals.pack(side="right", fill="x", expand=True)
         for label, var, color in [
@@ -105,23 +134,53 @@ class Workspace:
             line = tk.Frame(signals, bg=NAVY)
             line.pack(fill="x")
             tk.Label(
-                line, textvariable=var, anchor="e", font=("Microsoft YaHei UI", 9), fg=color, bg=NAVY
+                line,
+                textvariable=var,
+                anchor="e",
+                font=("Microsoft YaHei UI", 9),
+                fg=color,
+                bg=NAVY,
             ).pack(side="right")
             tk.Label(
                 line, text=label + "  ", font=("Microsoft YaHei UI", 9), fg="#B2CDD3", bg=NAVY
             ).pack(side="right")
         first = (
-            initial or self.saved.get("page") or ("bridge" if product == "PaperBridge-Link" else "local")
+            initial
+            or self.saved.get("page")
+            or ("bridge" if product == "PaperBridge-Link" else "local")
         )
         self.show("bridge" if first == "bridge" else "local", save=False)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Control-Return>", self.shortcut)
         root.bind("<Control-Key-1>", lambda _: self.show("local"))
         root.bind("<Control-Key-2>", lambda _: self.show("bridge"))
+        root.bind("<Control-l>", lambda _: self.show_logs())
+
+    def mark_warning(self):
+        self.log_button.configure(text="⚠ 警告与日志", bg="#92440F", fg="white")
+
+    def show_logs(self):
+        def roots():
+            yield self.home
+            yield self.local.root
+            path = _clean_path(self.bridge.path.get())
+            if path and self.bridge.role.get() == "campus" and self.bridge.worker:
+                yield path
+
+        if self.logs is None or not self.logs.window.winfo_exists():
+            self.logs = LogPanel(self.root, roots)
+        else:
+            self.logs.refresh()
+            self.logs.window.deiconify()
+            self.logs.window.lift()
+        self.log_button.configure(text="警告与日志", bg="#25455A")
 
     def busy(self):
         return (
-            self.closing or self.local.busy or bool(self.local.waiting) or self.bridge.worker is not None
+            self.closing
+            or self.local.busy
+            or bool(self.local.waiting)
+            or self.bridge.worker is not None
         )
 
     def shortcut(self, event=None):
@@ -133,7 +192,9 @@ class Workspace:
         self.page = page
         self.frames[page].tkraise()
         for key, b in self.nav.items():
-            b.configure(bg=TEAL if key == page else "#25455A", fg="white" if key == page else "#CEE0E8")
+            b.configure(
+                bg=TEAL if key == page else "#25455A", fg="white" if key == page else "#CEE0E8"
+            )
         if self.bridge.entry.cget("show") == "" and page == "local":
             self.bridge.show_code()
         if page == "local":
@@ -259,6 +320,8 @@ class Workspace:
             b.role.get() != "client"
             or not row
             or row.get("stage") != "done"
+            or row.get("issue")
+            or row.get("risk")
             or row.get("item") == "ping"
         ):
             b.activity.set("请选中一条已收取表格的文献任务。")
@@ -270,31 +333,59 @@ class Workspace:
         self.show("local")
         self.local.scan(lambda: received_tables(task))
 
+    def open_campus_article(self, jid=None):
+        """Only a button or explicit row activation opens a freshly validated permalink."""
+        b, d = self.bridge, self.local
+        if self.closing or b.role.get() != "campus":
+            return
+        row = b.rows.get(b.table.focus() if jid is None else jid)
+        url = campus_url(row)
+        if not url:
+            message = "请选择一条有效的校内文献任务。"
+        elif time.monotonic() - d.opened.get(url, -100) < 60:
+            message = "刚打开过此页面，请在已有浏览器标签页中继续。"
+        else:
+            try:
+                opened = webbrowser.open(url)
+            except (OSError, webbrowser.Error):
+                opened = False
+            if opened:
+                d.opened[url] = time.monotonic()
+                message = "已打开原文网页。文献桥继续处理，无需重复提交。"
+            else:
+                message = "未能打开默认浏览器，请检查系统浏览器设置。"
+        b.activity.set(message)
+        d.campus_note.set(message)
+
     def handle_campus(self):
         b = self.bridge
         row = b.rows.get(b.table.focus())
-        if (
-            b.role.get() != "campus"
-            or not row
-            or row.get("item") == "ping"
-            or row.get("stage") != "done"
-        ):
+        if b.role.get() != "campus" or not campus_url(row) or row.get("stage") != "done":
             b.activity.set("请先选择一条已处理的校内文献任务。")
             return
         if b.worker is not None or self.local.busy:
             b.activity.set("请先停止文献桥并等待本地任务结束，再手动导入或补充附件。")
             return
         try:
-            item = bridge_inputs([row["item"]])[0]
+            item = row["item"]
             base = Path(row.get("local_root") or b.path.get()).resolve(strict=True)
             if not self.allow_library(base):
                 return
             folder = folder_of(item)
             path = base / folder
-            if broken_link(path) or broken_link(path / "metadata.json") or path.resolve().parent != base:
+            if (
+                broken_link(path)
+                or broken_link(path / "metadata.json")
+                or path.resolve().parent != base
+            ):
                 raise ValueError("校内存档路径无效。")
             saved = record(path / "metadata.json")
-            if not saved or saved.get("folder") != folder or saved.get("state") not in STATUS:
+            if (
+                not isinstance(saved, dict)
+                or saved.get("folder") != folder
+                or saved.get("state") not in STATUS
+                or saved.get("doi") != parse_input(item)[0]
+            ):
                 raise ValueError("原文献库缺少有效存档。请先在本地获取中核对该 DOI。")
             if self.local.results and self.local.root.resolve() != base:
                 if not messagebox.askokcancel(
@@ -309,6 +400,7 @@ class Workspace:
                 d.reset()
                 d.update_path()
             saved["input"] = item
+            saved["article"] = campus_url(row)
             saved["requested_target"] = item.partition("#")[2]
             saved.setdefault("reason", "")
             key = next(
@@ -320,6 +412,7 @@ class Workspace:
                 ),
                 None,
             )
+            d.show_campus(False)
             d.add(saved, key=key)
             key = key or d.table.get_children()[-1]
             d.table.focus(key)

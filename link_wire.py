@@ -9,7 +9,9 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from inbound import InboundError, validate_text
 from paperbridge import save, sha
+from quarantine import REASONS
 
 DOI_RE = re.compile(r"10\.[0-9]{4,9}/[-._;()/:a-z0-9]+")
 NATURE_RE = re.compile(
@@ -24,25 +26,37 @@ WIRE_NAME = re.compile(r"[0-9a-f]{32}\.(?:ask|seen|r[0-9]{4}(?:\.(?:[0-9]{3}|pla
 
 def canonical(value):
     if not isinstance(value, str) or len(value) > 320:
-        raise ValueError("请输入 DOI 或指定 Nature 附件链接")
+        raise InboundError("invalid_item")
+    # Check before trimming or folding, including invisible padding or lookalikes.
+    validate_text(value)
+    if not value.isascii():
+        raise InboundError("invalid_item")
     value = value.strip().lower()
     m = NATURE_RE.fullmatch(value)
     if m:
         return f"https://www.nature.com/articles/{m[1]}#MOESM{m[2]}"
     value = re.sub(r"^(?:doi:\s*|https://(?:dx\.)?doi\.org/)", "", value)
     if (
+        "\\" in value
+        or ".." in value.split("/")
+        or re.search(r"(?:^|/)(?:file|javascript|vbscript|data|shell|powershell):", value)
+    ):
+        raise InboundError("unsafe_path")
+    if (
         not DOI_RE.fullmatch(value)
         or len(value) > 256
         or any(s in ("", ".", "..") for s in value.split("/"))
+        or not re.search("[a-z0-9]", value.partition("/")[2])
     ):
-        raise ValueError("仅支持标准 DOI、https://doi.org/ 链接或指定 Nature #MOESM 编号")
+        raise InboundError("invalid_item")
     return value
 
 
 def validate_job(j, jid, now=None):
     now = time.time() if now is None else now
     if (
-        not ID.fullmatch(jid)
+        not isinstance(jid, str)
+        or not ID.fullmatch(jid)
         or not isinstance(j, dict)
         or set(j) != {"id", "when", "item"}
         or j["id"] != jid
@@ -50,7 +64,59 @@ def validate_job(j, jid, now=None):
         or not now - MAX_AGE <= j["when"] <= now + 300
         or (j["item"] != "ping" and canonical(j["item"]) != j["item"])
     ):
-        raise ValueError("任务标识、内容或时间无效")
+        raise InboundError("invalid_job")
+
+
+def _unique_object(pairs):
+    # Reject ambiguity before the decoder can replace an earlier field.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise InboundError("invalid_json")
+    return result
+
+
+def _invalid_number(_):
+    # The protocol has only integer counts, timestamps, and sizes.
+    raise InboundError("invalid_json")
+
+
+def _envelope(name, packet):
+    if not isinstance(packet, dict):
+        raise InboundError("invalid_envelope")
+    keys = set(packet)
+    if name.endswith((".ask", ".seen")):
+        valid = keys == {"id", "when", "item"}
+    elif name.endswith(".plan"):
+        valid = keys == {"job", "rev", "sizes"}
+    elif name.endswith(".ack"):
+        valid = keys == {"job", "rev", "receipt"}
+    else:
+        # Early senders omit receipt and details. Reject unknown extensions.
+        valid = (
+            keys - {"receipt", "details", "alert", "excluded"} == {"job", "rev", "notice", "result"}
+            and isinstance(packet["notice"], str)
+            and (
+                "excluded" not in keys
+                or (
+                    isinstance(packet["excluded"], str)
+                    and packet["excluded"] in REASONS
+                    and not packet["notice"]
+                    and isinstance(packet["result"], dict)
+                )
+            )
+            and (
+                "alert" not in keys
+                or (
+                    isinstance(packet["alert"], str)
+                    and packet["alert"] in REASONS
+                    and packet["notice"] == "error"
+                    and packet["result"] is None
+                )
+            )
+        )
+    if not valid:
+        raise InboundError("invalid_envelope")
+    return packet
 
 
 def broken_link(p):
@@ -129,10 +195,17 @@ class Mailbox:
         self.put(name, data)
 
     def receive(self, name, limit=MAX_JSON):
+        data = self.get(name, limit)
         try:
-            return json.loads(self.get(name, limit).decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError, RecursionError):
-            raise ValueError("清单格式错误") from None
+            packet = json.loads(
+                data.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_invalid_number,
+                parse_float=_invalid_number,
+            )
+        except (ValueError, RecursionError):
+            raise InboundError("invalid_json") from None
+        return _envelope(name, packet)
 
     def names(self):
         if broken_link(self.box) or self.box.resolve().parent != self.root:

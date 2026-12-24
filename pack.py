@@ -35,6 +35,15 @@ SHA-256
 {SYNC_EXE_HASH}  {SYNC_EXE}
 """
 SOURCES = (
+    "diagnostics.py",
+    "inbound.py",
+    "log_panel.py",
+    "quarantine.py",
+    "test_campus_sync.py",
+    "test_diagnostics.py",
+    "test_inbound.py",
+    "test_quarantine.py",
+    "test_security_flow.py",
     "desktop.py",
     "unified.py",
     "handoff.py",
@@ -169,7 +178,8 @@ def licenses(z):
             if not marker or f.is_absolute() or ".." in f.parts or ":" in rel:
                 continue
             if not any(
-                tag in rel.lower() for tag in ("license", "licence", "copyright", "copying", "notice")
+                tag in rel.lower()
+                for tag in ("license", "licence", "copyright", "copying", "notice")
             ):
                 continue
             path = Path(dist.locate_file(f))

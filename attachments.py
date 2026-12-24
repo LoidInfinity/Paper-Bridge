@@ -9,6 +9,8 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import quarantine
+from inbound import InboundError, validate_text
 from sources import DATA_LABEL, LIMIT, Problem, clean_url
 
 TABLES = {
@@ -95,8 +97,9 @@ def inspect_file(buf, name, headers, pdf_reader):
     if (
         not start
         or start.startswith(
-            (b"<!doctype html", b"<html", b"<head", b"<body", b"<script", b"mz", b"\x7felf")
+            (b"<!doctype html", b"<html", b"<head", b"<body", b"<script", b"\x7felf")
         )
+        or (start.startswith(b"mz") and not quarantine.mz_table(start, suffix(name)))
         or mime in ("text/html", "application/xhtml+xml")
     ):
         raise Problem("format", "附件为网页、空文件或不允许的格式")
@@ -163,7 +166,8 @@ def inspect_file(buf, name, headers, pdf_reader):
         details["verified"] = "媒体文件标记"
     elif ext in {"gz", "7z", "rar", "tar"}:
         if not (
-            buf.startswith((b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!")) or buf[257:262] == b"ustar"
+            buf.startswith((b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!"))
+            or buf[257:262] == b"ustar"
         ):
             raise Problem("format", "未识别压缩文件头")
         details["verified"] = "压缩标记，未解压"
@@ -174,7 +178,24 @@ def inspect_file(buf, name, headers, pdf_reader):
 
 
 def archive_file(folder, r, buf, name, label, url, headers, save, pdf_reader):
-    details = inspect_file(buf, name, headers, pdf_reader)
+    try:
+        validate_text(name)
+        validate_text(label, multiline=True)
+    except InboundError:
+        quarantine.isolate(folder.parent, buf, "metadata")
+    if name.casefold().endswith(".blocked"):
+        raise InboundError("unsafe_path")
+    if url and buf[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").lower().startswith(
+        (b"<!doctype html", b"<html", b"<head", b"<body")
+    ):
+        # Do not archive a site's login/error page (which may contain session data).
+        raise Problem("format", "服务器返回网页，未获得附件")
+    if not buf.startswith(b"%PDF-"):
+        quarantine.guard(folder.parent, buf, name)
+    try:
+        details = inspect_file(buf, name, headers, pdf_reader)
+    except quarantine.Quarantined as exc:
+        quarantine.isolate(folder.parent, buf, exc.reason)
     digest = details["sha256"]
     if digest == r.get("main", {}).get("sha256"):
         raise Problem("format", "与正文重复")
@@ -234,6 +255,10 @@ def collect(web, folder, r, links, note, save, pdf_reader, video=False):
             saved = archive_file(folder, r, buf, original, label, url, headers, save, pdf_reader)
             item.update(status="已保存", file=saved["file"])
             note("supplement", saved["category"] + " · " + saved["file"], url)
+        except quarantine.Quarantined as exc:
+            item.update(status="已隔离" if exc.saved else "已拦截", reason=str(exc))
+            r["excluded"] = exc.reason
+            note("quarantine", str(exc))
         except Problem as exc:
             item.update(status="待补取", reason=str(exc))
             note(exc.code, str(exc), getattr(exc, "site_url", url))
@@ -249,6 +274,11 @@ def report(folder, r, save):
     manual = sum(i["status"] == "仅链接" for i in tasks)
     r["attachment_summary"] = (
         f"{count} 份"
+        + (
+            f" · 安全拦截 {blocked} 份"
+            if (blocked := sum(i["status"] in ("已隔离", "已拦截") for i in tasks))
+            else ""
+        )
         + (f" · 待补 {pending}" if pending else "")
         + (f" · 链接 {manual}" if manual else "")
     )
@@ -279,7 +309,9 @@ def report(folder, r, save):
         lines.append("")
     lines.append("待处理及外部链接")
     for i in tasks:
-        if i["status"] in ("仅链接", "待补取"):
+        if i["status"] in ("已隔离", "已拦截"):
+            lines.append(i["status"] + "  " + i["reason"])
+        elif i["status"] in ("仅链接", "待补取"):
             lines.extend([i["status"] + "  " + i["label"] + "  " + i.get("reason", ""), i["url"]])
     for i in r.get("data_refs", []):
         lines.extend([i["label"], i["url"]])

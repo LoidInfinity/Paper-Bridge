@@ -15,6 +15,8 @@ from pathlib import Path
 import openpyxl
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
+import diagnostics
+import quarantine
 from version import VERSION
 
 FORM = re.compile(
@@ -79,7 +81,9 @@ def lines(path, stop):
     books = []
     try:
         for flag in (False, True):
-            books.append(openpyxl.load_workbook(path, read_only=True, keep_links=False, data_only=flag))
+            books.append(
+                openpyxl.load_workbook(path, read_only=True, keep_links=False, data_only=flag)
+            )
         total = 0
         for sheet in books[0]:
             data, forms, cache = {}, {}, {}
@@ -115,10 +119,12 @@ def lines(path, stop):
 
 def label(data, r, c):
     row = next(
-        (data[r, k] for k in range(c - 1, max(0, c - 12), -1) if isinstance(data.get((r, k)), str)), ""
+        (data[r, k] for k in range(c - 1, max(0, c - 12), -1) if isinstance(data.get((r, k)), str)),
+        "",
     )
     col = next(
-        (data[k, c] for k in range(r - 1, max(0, r - 12), -1) if isinstance(data.get((k, c)), str)), ""
+        (data[k, c] for k in range(r - 1, max(0, r - 12), -1) if isinstance(data.get((k, c)), str)),
+        "",
     )
     return " / ".join(str(t)[:65] for t in [row, col] if t)
 
@@ -228,7 +234,8 @@ def pattern_hint(a, b, tails):
         if (
             typical
             and sum(
-                math.isclose(abs(y - x), typical, rel_tol=0.001, abs_tol=0) for x, y in zip(seq, seq[1:])
+                math.isclose(abs(y - x), typical, rel_tol=0.001, abs_tol=0)
+                for x, y in zip(seq, seq[1:])
             )
             >= (len(seq) - 1) * 0.95
         ):
@@ -320,7 +327,9 @@ class Fragments:
                         first_a=a[:6],
                         first_b=b[:6],
                         hint=pattern_hint(a, b, values[start : start + n] if mode == 3 else None),
-                        tails=[f"{v:03d}" for v in values[start : start + 6]] if mode == 3 else None,
+                        tails=[f"{v:03d}" for v in values[start : start + 6]]
+                        if mode == 3
+                        else None,
                     )
                 )
 
@@ -365,7 +374,11 @@ class Match:
                 if not prev[pivot]:
                     continue
                 factor = seq[pivot] / prev[pivot]
-                if not math.isfinite(factor) or math.isclose(factor, 1, rel_tol=1e-10) or factor == 0:
+                if (
+                    not math.isfinite(factor)
+                    or math.isclose(factor, 1, rel_tol=1e-10)
+                    or factor == 0
+                ):
                     continue
                 residual = max(abs(y - factor * x) for x, y in zip(prev, seq))
                 if not math.isfinite(residual) or residual > 1e-9 * abs(seq[pivot]):
@@ -465,7 +478,9 @@ def html_report(result):
             "<table><thead><tr>"
             + "".join("<th>" + h(c) + "</th>" for c in header)
             + "</tr></thead><tbody>"
-            + "".join("<tr>" + "".join("<td>" + h(c) + "</td>" for c in row) + "</tr>" for row in rows)
+            + "".join(
+                "<tr>" + "".join("<td>" + h(c) + "</td>" for c in row) + "</tr>" for row in rows
+            )
             + "</tbody></table>"
         )
 
@@ -535,7 +550,9 @@ def html_report(result):
                 ]
                 if not rows:
                     continue
-                table = tbl(["位置", "类别", "公式", "引用存储值", "结果缓存", "复算", "邻近文字"], rows)
+                table = tbl(
+                    ["位置", "类别", "公式", "引用存储值", "结果缓存", "复算", "邻近文字"], rows
+                )
                 html.append(
                     "<details><summary>统计及其他公式</summary>" + table + "</details>"
                     if ordinary
@@ -550,7 +567,10 @@ def html_report(result):
     if result["fragment_partial"]:
         html.append("<aside>局部比对达到上限，结果不完整。请缩小范围后重试。</aside>")
     regular = [x for x in result["fragments"] if x["hint"]]
-    for group, fold in (([x for x in result["fragments"] if not x["hint"]], False), (regular, True)):
+    for group, fold in (
+        ([x for x in result["fragments"] if not x["hint"]], False),
+        (regular, True),
+    ):
         if not group:
             continue
         table = tbl(
@@ -611,7 +631,7 @@ def batch_files(results, root):
     base = Path(root).resolve()
     files = []
     for row in results:
-        if not row.get("folder"):
+        if not row.get("folder") or row.get("security_warning"):
             continue
         folder = (base / row["folder"]).resolve()
         if folder.parent != base:
@@ -624,6 +644,19 @@ def batch_files(results, root):
 
 
 def publish(files, root, stop=lambda: False, log=lambda s: None):
+    files = list(files)
+    for path in map(Path, files):
+        if stop():
+            raise InterruptedError()
+        if ".quarantine" in path.resolve().parts or path.suffix.lower() not in TYPES:
+            raise ValueError("仅可筛查隔离区外的 XLSX、CSV 或 TSV 文件")
+        if path.stat().st_size > 70 * 1024**2:
+            raise ValueError("表格超过 70 MiB")
+        try:
+            quarantine.guard(root, path.read_bytes(), path.name)
+        except quarantine.Quarantined as exc:
+            diagnostics.emit(root, "local", "blocked", code=exc.reason, warning=True)
+            raise ValueError(str(exc)) from None
     result = scan(files, stop, log)
     folder = Path(root) / "reviews" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)

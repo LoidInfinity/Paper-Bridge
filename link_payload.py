@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from attachments import CAP, KNOWN, MAX_FILES
+from inbound import InboundError, validate_text
 from link_wire import canonical
 from paperbridge import STATUS, slug
 from sources import LIMIT, doi_url, parse_input
@@ -23,17 +24,19 @@ PRIVATE = re.compile(
 
 def _scope(request):
     if canonical(request) != request:
-        raise ValueError("任务未规范化")
+        raise InboundError("invalid_item")
     doi, url, _ = parse_input(request)
     focus = urlsplit(url).fragment
     if not doi or (request.startswith("https:") and not focus):
-        raise ValueError("无法确认目标论文")
+        raise InboundError("invalid_item")
     return doi, focus, request if focus else doi_url(doi)
 
 
 def _text(value, limit):
     if not isinstance(value, str):
         return ""
+    # Check before redacting private fields, collapsing whitespace or truncating.
+    validate_text(value, multiline=True)
     value = "".join(c for c in value if c.isprintable() or c.isspace())
     text = PRIVATE.sub("…", " ".join(value.split()))
     return text[:limit].strip()
@@ -41,22 +44,44 @@ def _text(value, limit):
 
 def _expect(ok):
     if not ok:
-        raise ValueError("文献清单内容或范围不符")
+        raise InboundError("invalid_manifest")
+
+
+def _wire_text(value, limit):
+    _expect(isinstance(value, str) and len(value) <= limit)
+    validate_text(value)
+    _expect(value == _text(value, limit))
+
+
+def _reason(state, main, count, focus):
+    if main:
+        return f"正文 {main['pages']} 页，附件 {count} 份"
+    if focus and count:
+        return f"仅指定附件 {focus}"
+    return STATUS[state] + (f"，附件 {count} 份" if count else "")
 
 
 def _size(item, source, main):
     fields = BASE | ({"method", "pages"} if main else {"label"})
-    _expect(isinstance(item, dict) and set(item) == fields and item["source"] == source)
+    _expect(isinstance(item, dict) and set(item) == fields)
+    if item["source"] != source:
+        validate_text(item["source"])
+        raise InboundError("invalid_manifest")
     name, digest, size = item["file"], item["sha256"], item["bytes"]
     _expect(type(size) is int and 0 < size <= LIMIT)
     _expect(isinstance(name, str) and isinstance(digest, str) and DIGEST.fullmatch(digest))
+    validate_text(name)
+    if re.search(r"[/\\:]|^\.", name) or re.search(
+        r"\.(?:exe|com|scr|cmd|bat|ps1|vbs|js|lnk|url|msi|hta)$", name, re.I
+    ):
+        raise InboundError("unsafe_path")
     if main:
         _expect(name == "main.pdf" and type(item["pages"]) is int and 0 < item["pages"] <= 100000)
         _expect(item["method"] in ("网站获取", "手动导入"))
     else:
         match = SUPPLEMENT.fullmatch(name)
         _expect(match and match[1] == digest[:12] and match[2] in KNOWN)
-        _expect(item["label"] == _text(item["label"], 160))
+        _wire_text(item["label"], 160)
     return size
 
 
@@ -66,13 +91,15 @@ def check_result(request: str, manifest: dict) -> dict[str, dict]:
     _expect(isinstance(manifest, dict) and set(manifest) in (FIELDS, FIELDS | {"main"}))
     _expect(manifest["doi"] == doi and type(manifest["files"]) is bool)
     state = manifest["state"]
-    _expect(isinstance(state, str) and state in STATUS)
-    for key, n in (("title", 512), ("reason", 200)):
-        _expect(manifest[key] == _text(manifest[key], n))
+    _expect(isinstance(state, str) and state in STATUS and state != "quarantine")
+    _wire_text(manifest["title"], 512)
+    _wire_text(manifest["reason"], 200)
     supplements = manifest["supplements"]
     _expect(isinstance(supplements, list) and len(supplements) <= (1 if focus else MAX_FILES))
     _expect((state == "done") == ("main" in manifest))
-    _expect((state == "attachment") == (bool(supplements) and "main" not in manifest and bool(focus)))
+    _expect(
+        (state == "attachment") == (bool(supplements) and "main" not in manifest and bool(focus))
+    )
     found = {}
     digests = set()
     if "main" in manifest:
@@ -87,6 +114,10 @@ def check_result(request: str, manifest: dict) -> dict[str, dict]:
         _expect(total <= CAP and item["file"] not in found and item["sha256"] not in digests)
         found[item["file"]] = item
         digests.add(item["sha256"])
+    # Reasons appear directly in task summaries. Never let a remote sender
+    # substitute a command or claim a different transfer status in this field.
+    reason = _reason(state, manifest.get("main"), len(supplements), focus)
+    _expect(manifest["reason"] in ("", STATUS[state], reason, reason + "，未包含本地导入"))
     return found if manifest["files"] else {}
 
 
@@ -126,7 +157,7 @@ def export_result(
     _expect(isinstance(row, dict) and type(files) is bool and type(allow_manual) is bool)
     _expect(row.get("doi", doi) == doi and row.get("folder", slug(doi)) == slug(doi))
     state = row.get("state", "error")
-    _expect(isinstance(state, str) and state in STATUS)
+    _expect(isinstance(state, str) and state in STATUS and state != "quarantine")
     out = {"doi": doi, "title": _text(row.get("title"), 512), "files": files, "supplements": []}
     listed = []
     main = row.get("main")
@@ -152,7 +183,9 @@ def export_result(
             continue
         if not imported:
             parsed = urlsplit(url)
-            _expect(parsed.scheme in ("https", "http") and parsed.hostname and parsed.username is None)
+            _expect(
+                parsed.scheme in ("https", "http") and parsed.hostname and parsed.username is None
+            )
         clean = {k: item.get(k) for k in ("file", "bytes", "sha256")}
         clean["source"] = source
         if is_main:
@@ -164,14 +197,11 @@ def export_result(
     count = len(out["supplements"])
     if "main" in out:
         state = "done"
-        reason = f"正文 {out['main']['pages']} 页，附件 {count} 份"
     elif focus and count:
         state = "attachment"
-        reason = f"仅指定附件 {focus}"
-    else:
-        if state in ("done", "attachment"):
-            state = "missing"
-        reason = STATUS[state] + (f"，附件 {count} 份" if count else "")
+    elif state in ("done", "attachment"):
+        state = "missing"
+    reason = _reason(state, out.get("main"), count, focus)
     if withheld:
         reason += "，未包含本地导入"
     out.update(state=state, reason=reason)

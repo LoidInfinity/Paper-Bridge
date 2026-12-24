@@ -18,7 +18,11 @@ def quantity(n):
 
 
 def elapsed(row, now=None):
-    until = row.get("finished_at") if row["stage"] == "done" else (time.time() if now is None else now)
+    until = (
+        row.get("finished_at")
+        if row["stage"] in ("done", "quarantined")
+        else (time.time() if now is None else now)
+    )
     if not until:
         return None
     return max(0, int(until - row["when"]))
@@ -58,6 +62,8 @@ def file_count(row):
 
 def summary_text(row):
     text = row.get("summary", "")
+    if row.get("excluded"):
+        return "风险附件未回传 · " + text
     count = file_count(row)
     if count is None:
         return text
@@ -73,6 +79,8 @@ def summary_text(row):
 
 
 def phase(row, role):
+    if row["stage"] == "quarantined":
+        return "安全拦截"
     if row.get("issue"):
         return "待检查"
     if row["stage"] == "seen" and row.get("transfer"):
@@ -93,7 +101,11 @@ def phase(row, role):
 
 
 def tone(row):
-    if row.get("issue") or row["stage"] in ("paused", "expired"):
+    if (
+        row.get("issue")
+        or row.get("excluded")
+        or row["stage"] in ("paused", "expired", "quarantined")
+    ):
         return "attention"
     if row["stage"] != "done" or row.get("ack_pending"):
         return "active"
@@ -109,6 +121,8 @@ def tone(row):
 
 
 def transfer_label(row):
+    if row["stage"] == "quarantined":
+        return "未交付"
     count = file_count(row)
     if count == 0:
         return "仅清单"
@@ -148,7 +162,11 @@ def detail_text(row, role, *, limited=False):
             lines.append(summary)
     elif m:
         lines.append("结果  " + m["state"])
-    if row.get("issue"):
+    if row.get("excluded"):
+        lines.append("安全警告 · 风险附件已排除，清单仅列出通过检查的文件。")
+    if row["stage"] == "quarantined":
+        lines.append("安全警告 · 可疑内容被阻止，未发布到收件目录。请查看“警告与日志”。")
+    elif row.get("issue"):
         lines.append("文件校验或回执格式异常，等待同步后复核。")
     if info:
         lines.extend(format_details(info))
@@ -186,5 +204,8 @@ def detail_text(row, role, *, limited=False):
     if m and not limited:
         for x in items(m):
             prefix = f"{x['pages']} 页正文" if x["file"] == "main.pdf" else x.get("label", "附件")
-            lines += [f"{x['file']}    {quantity(x['bytes'])}    {prefix}", f"SHA-256    {x['sha256']}"]
+            lines += [
+                f"{x['file']}    {quantity(x['bytes'])}    {prefix}",
+                f"SHA-256    {x['sha256']}",
+            ]
     return "\n".join(lines)

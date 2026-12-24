@@ -70,7 +70,9 @@ class Recheck(unittest.TestCase):
         self.assertEqual(paths["main.pdf"].read_bytes(), DATA)
 
     def test_new_page_identity_rechecks_before_pdf_and_discovers_data(self):
-        def inspect(data, doi, title, expected, *, identity):
+        def inspect(data, doi="", title="", expected=0, *, identity=None, si=False):
+            if si:
+                return verified()
             if identity != IDENTITY:
                 raise pb.Problem("review", "首页未匹配 DOI 或完整题名")
             return verified()

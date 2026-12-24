@@ -11,6 +11,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlsplit
 
+from handoff import campus_preview
+from inbound import validate_text
 from paperbridge import LIB, STATUS, VERSION, Collector, record
 from screening import batch_files, publish
 from sources import clean_url, doi_url
@@ -83,6 +85,8 @@ def diagnostic(row):
 
 
 def local_status(row):
+    if row.get("security_warning"):
+        return "安全拦截"
     if row.get("state") == "review" and row.get("candidates"):
         return "已下载待核验"
     return STATUS.get(row.get("state"), "未知")
@@ -91,6 +95,8 @@ def local_status(row):
 def next_step(row):
     saved, pending, links = attachment_counts(row)
     state = row.get("state")
+    if row.get("security_warning") or state == "quarantine":
+        return "请查看“警告与日志”。勿打开、改名或转发隔离文件。"
     if state == "review":
         return "打开论文目录核对候选 PDF。升级后可重新获取原 DOI，优先复核来源可确认的候选。"
     if state == "manual":
@@ -114,6 +120,12 @@ def task_details(row):
     lines = [row.get("title") or row.get("input") or "未命名任务"]
     if row.get("doi"):
         lines.append("DOI  " + row["doi"])
+    if row.get("trace"):
+        lines.append("日志编号  " + row["trace"])
+    if row.get("security_warning"):
+        lines.append(row["security_warning"])
+    if row.get("excluded_warning"):
+        lines.append(row["excluded_warning"])
     if main:
         try:
             domain = urlsplit(main.get("source", "")).hostname
@@ -122,7 +134,9 @@ def task_details(row):
         source = main_source(main)
         if domain:
             source += " · " + domain
-        lines.append(f"正文  {main.get('pages', '—')} 页 · {source} · {main.get('verified', '已核验')}")
+        lines.append(
+            f"正文  {main.get('pages', '—')} 页 · {source} · {main.get('verified', '已核验')}"
+        )
     else:
         lines.append(local_status(row) + "  " + row.get("reason", ""))
     lines.extend(
@@ -207,9 +221,9 @@ class Desk:
         if workspace is None:
             head = tk.Frame(w, bg=NAVY, padx=24, pady=13)
             head.pack(fill="x")
-            tk.Label(head, text="PaperBridge", font=("Segoe UI", 18, "bold"), fg="white", bg=NAVY).pack(
-                side="left"
-            )
+            tk.Label(
+                head, text="PaperBridge", font=("Segoe UI", 18, "bold"), fg="white", bg=NAVY
+            ).pack(side="left")
             tk.Label(head, text="   /   本地文献获取    " + VERSION, fg="#ABCFD4", bg=NAVY).pack(
                 side="left", pady=6
             )
@@ -226,7 +240,9 @@ class Desk:
 
         top = row(0, (0, 7))
         ttk.Label(top, text="待获取论文", font=(FONT, 12, "bold")).pack(side="left")
-        ttk.Label(top, text="    每行一个 DOI、文章链接或完整题名", foreground=MUTED).pack(side="left")
+        ttk.Label(top, text="    每行一个 DOI、文章链接或完整题名", foreground=MUTED).pack(
+            side="left"
+        )
         if workspace:
             self.to_bridge = ttk.Button(top, text="转到文献桥", command=workspace.stage_input)
             self.to_bridge.pack(side="right", padx=(7, 0))
@@ -265,17 +281,33 @@ class Desk:
         self.progress = ttk.Progressbar(body, length=100)
         self.progress.grid(row=3, column=0, sticky="ew")
         mid = row(4, (12, 6))
-        ttk.Label(mid, text="任务结果", font=(FONT, 12, "bold")).pack(side="left")
-        ttk.Label(mid, text="    选中行查看详情，双击打开目录", foreground=MUTED).pack(side="left")
+        self.task_title = ttk.Label(mid, text="任务结果", font=(FONT, 12, "bold"))
+        self.task_title.pack(side="left")
+        self.campus_visible = False
+        self.campus_rows = {}
+        if workspace:
+            self.campus_toggle = ttk.Button(
+                mid, command=lambda: self.show_campus(not self.campus_visible)
+            )
+            self.campus_open = ttk.Button(
+                mid, text="打开原文网页", command=self.open_campus_selected
+            )
+        self.local_actions = ttk.Frame(mid)
+        self.local_actions.pack(side="right", fill="x", expand=True)
+        mid = self.local_actions
+        ttk.Label(mid, text="    双击打开目录", foreground=MUTED).pack(side="left")
         self.history = ttk.Button(mid, text="上次结果", command=self.restore)
         self.history.pack(side="right")
         self.review = ttk.Button(mid, text="筛查本批", command=lambda: self.screen(True))
         self.review.pack(side="right", padx=5)
         self.pick = ttk.Button(mid, text="筛查本地表格", command=lambda: self.screen(False))
         self.pick.pack(side="right")
-        self.copy = ttk.Button(mid, text="复制脱敏诊断", command=self.copy_diagnostic, state="disabled")
+        self.copy = ttk.Button(
+            mid, text="复制脱敏诊断", command=self.copy_diagnostic, state="disabled"
+        )
         self.copy.pack(side="right", padx=5)
         split = ttk.Panedwindow(body, orient="vertical")
+        self.local_split = split
         split.grid(row=5, column=0, sticky="nsew")
         grid = ttk.Frame(split)
         split.add(grid, weight=3)
@@ -314,6 +346,7 @@ class Desk:
         self.table.bind("<<TreeviewSelect>>", self.detail)
         self.table.bind("<Double-Button-1>", self.open_dir)
         ops = row(6, (9, 8))
+        self.local_ops = ops
         self.takeover = ttk.Button(ops, text="浏览器接管", command=self.browser)
         self.takeover.pack(side="left")
         self.attach = ttk.Button(ops, text="导入正文", command=self.import_pdf)
@@ -359,8 +392,40 @@ class Desk:
         self.logs = text_tab("  运行日志  ")
         self.details = text_tab("  任务详情  ")
         self.tabs.tab(1, state="disabled")
+        if workspace:
+            self.campus_panel = ttk.Frame(body)
+            self.campus_table = ttk.Treeview(
+                self.campus_panel,
+                columns=("state", "title", "item", "pages", "attachments"),
+                show="headings",
+                selectmode="browse",
+                height=4,
+            )
+            for key, title, width in (
+                ("state", "任务状态", 124),
+                ("title", "论文题名", 300),
+                ("item", "DOI / 指定附件", 280),
+                ("pages", "正文页数", 90),
+                ("attachments", "附件数", 78),
+            ):
+                self.campus_table.heading(key, text=title, anchor="w")
+                self.campus_table.column(
+                    key, width=width, minwidth=min(width, 145), stretch=key in ("item", "title")
+                )
+            scroll = ttk.Scrollbar(self.campus_panel, command=self.campus_table.yview)
+            self.campus_table.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            self.campus_table.pack(fill="both", expand=True)
+            self.campus_table.bind("<Double-1>", self.open_campus_selected)
+            self.campus_table.bind("<Return>", self.open_campus_selected)
+            self.campus_table.bind("<<TreeviewSelect>>", self.campus_detail)
+            self.campus_note = tk.StringVar()
+            self.campus_info = ttk.Label(
+                body, textvariable=self.campus_note, foreground=MUTED, wraplength=850
+            )
         self.dest = tk.StringVar()
-        ttk.Label(row(8, (6, 0)), textvariable=self.dest, foreground=MUTED, font=(FONT, 9)).pack(
+        self.location_row = row(8, (6, 0))
+        ttk.Label(self.location_row, textvariable=self.dest, foreground=MUTED, font=(FONT, 9)).pack(
             side="left"
         )
         self.update_path()
@@ -371,6 +436,90 @@ class Desk:
         if workspace is None:
             w.protocol("WM_DELETE_WINDOW", self.close)
             w.bind("<Control-Return>", lambda e: self.launch())
+
+    def sync_campus(self, jobs):
+        """Read-only bridge mirror. No collector, disk scan, batch selection or path changes."""
+        rows = {}
+        for job in jobs:
+            values = campus_preview(job)
+            if values:
+                rows[job["id"]] = (job["when"], values)
+        previous = self.campus_rows
+        if rows == previous:
+            return
+        self.campus_rows = rows
+        table = self.campus_table
+        for jid in previous.keys() - rows.keys():
+            table.delete(jid)
+        if not rows:
+            self.show_campus(False)
+            self.campus_toggle.pack_forget()
+            self.campus_note.set("")
+            return
+        order = sorted(rows, key=lambda jid: (rows[jid][0], jid), reverse=True)
+        for jid in order:
+            if jid not in previous:
+                table.insert("", "end", iid=jid, values=rows[jid][1])
+            elif previous[jid] != rows[jid]:
+                table.item(jid, values=rows[jid][1])
+        if previous.keys() != rows.keys():
+            table.set_children("", *order)
+        if table.focus() not in rows:
+            table.focus(order[0])
+            table.selection_set(order[0])
+            table.see(order[0])
+        if not previous:
+            self.campus_toggle.pack(side="left", after=self.task_title, padx=10)
+            if not self.busy and not self.results and not self.input.get("1.0", "end-1c").strip():
+                self.show_campus(True)
+        self.campus_labels()
+        self.campus_detail()
+
+    def campus_labels(self):
+        title = f"校内任务 · {len(self.campus_rows)}"
+        self.task_title.configure(text=title if self.campus_visible else "任务结果")
+        self.campus_toggle.configure(text="返回本地结果" if self.campus_visible else title)
+
+    def show_campus(self, on):
+        if not self.workspace or on == self.campus_visible or (on and not self.campus_rows):
+            return
+        self.campus_visible = on
+        self.campus_labels()
+        if on:
+            self.local_actions.pack_forget()
+            self.local_split.grid_remove()
+            self.local_ops.grid_remove()
+            self.location_row.grid_remove()
+            self.campus_panel.grid(row=5, column=0, sticky="nsew")
+            self.campus_info.grid(row=6, column=0, sticky="w", pady=8)
+            self.campus_open.pack(side="right")
+            self.campus_detail()
+        else:
+            self.campus_open.pack_forget()
+            self.campus_panel.grid_remove()
+            self.campus_info.grid_remove()
+            self.local_actions.pack(side="right", fill="x", expand=True)
+            self.local_split.grid()
+            self.local_ops.grid()
+            self.location_row.grid()
+
+    def campus_detail(self, event=None):
+        row = self.campus_rows.get(self.campus_table.focus())
+        if row:
+            _, (_, title, item, _, _) = row
+            self.campus_note.set(
+                f"{item}    {title[:100]}\n校内任务由文献桥处理。双击打开原文，不会重复获取。"
+            )
+
+    def open_campus_selected(self, event=None):
+        if not self.campus_visible:
+            return
+        jid = self.campus_table.focus()
+        if event and event.type == tk.EventType.ButtonPress:
+            jid = self.campus_table.identify_row(event.y)
+        if jid in self.campus_rows:
+            self.workspace.open_campus_article(jid)
+        return "break"
 
     def update_path(self):
         self.dest.set("保存到  " + str(self.root))
@@ -409,6 +558,9 @@ class Desk:
 
     def current(self):
         r = self.selected()
+        if r.get("security_warning") or r.get("state") == "quarantine":
+            messagebox.showwarning("安全警告", "此条记录涉及可疑内容。请查看警告与日志。")
+            return {}
         if not r:
             messagebox.showinfo("选择论文", "请先在结果中选中一行。")
         return r
@@ -432,15 +584,22 @@ class Desk:
         r = self.current()
         if not r:
             return
-        url = r.get("article") or (doi_url(r["doi"]) if r.get("doi") else "")
-        if url and clean_url(url):
+        try:
+            raw = r.get("article") or (doi_url(r["doi"]) if r.get("doi") else "")
+            url = clean_url(validate_text(raw))
+            parts = urlsplit(url)
+            if "\\" in raw or "%" in parts.netloc or parts.port not in (None, 80, 443):
+                url = ""
+        except (TypeError, ValueError):
+            url = ""
+        if url:
             now = time.monotonic()
             if now - self.opened.get(url, -100) < 60:
                 self.say("刚打开过此页面，请在已有浏览器标签页中继续。")
                 return
             if r.get("main") or not r.get("folder"):
                 self.opened[url] = now
-                webbrowser.open(clean_url(url))
+                webbrowser.open(url)
                 self.say("如已另存源数据，可点击“导入附件”将其加入选定论文。")
                 return
             inbox = self.folder(r) / "inbox"
@@ -464,7 +623,7 @@ class Desk:
             self.lock(True)
             self.count.set("等待页面加载及正文下载")
             self.say("收件目录已复制。请另存新的正文 PDF 至 " + str(inbox))
-            webbrowser.open(clean_url(url))
+            webbrowser.open(url)
             self.w.after(1800, self.watch_inbox)
         else:
             messagebox.showinfo("暂无网址", "请检查输入或使用候选 DOI 重新查询。")
@@ -490,7 +649,9 @@ class Desk:
             return
         try:
             files = [
-                f for f in inbox.glob("*.pdf") if f not in before and f.is_file() and not f.is_symlink()
+                f
+                for f in inbox.glob("*.pdf")
+                if f not in before and f.is_file() and not f.is_symlink()
             ]
             if len(files) > 1:
                 self.cancel_task()
@@ -537,7 +698,8 @@ class Desk:
                 return
         else:
             paths = filedialog.askopenfilenames(
-                title="选择表格进行本地只读筛查，可多选", filetypes=[("数据表", "*.xlsx *.csv *.tsv")]
+                title="选择表格进行本地只读筛查，可多选",
+                filetypes=[("数据表", "*.xlsx *.csv *.tsv")],
             )
             if not paths:
                 return
@@ -555,7 +717,9 @@ class Desk:
         def work():
             try:
                 paths = resolve_paths()
-                path = publish(paths, self.root, self.stop.is_set, lambda s: self.mail.put(("log", s)))
+                path = publish(
+                    paths, self.root, self.stop.is_set, lambda s: self.mail.put(("log", s))
+                )
                 self.mail.put(("report", path))
             except InterruptedError:
                 pass
@@ -617,6 +781,7 @@ class Desk:
                 self.workspace.remember()
 
     def reset(self):
+        self.show_campus(False)
         self.results.clear()
         self.table.delete(*self.table.get_children())
         self.tabs.select(0)
@@ -679,6 +844,8 @@ class Desk:
         state = r["state"]
         tag = state if state in ("done", "attachment", "error") else "pending"
         if state in ("network", "input", "missing"):
+            tag = "error"
+        if r.get("security_warning"):
             tag = "error"
         tags = (tag,)
         if key:
@@ -781,6 +948,8 @@ class Desk:
                 self.add(*v)
             if kind == "row":
                 self.add(*v)
+                if self.workspace and (v[0].get("security_warning") or v[0].get("excluded")):
+                    self.workspace.mark_warning()
                 if v[0].get("state") == "manual":
                     self.say("此条需要浏览器处理。批次结束后可选中该行并点击“浏览器接管”。")
                 self.progress["value"] = float(self.progress["value"]) + 1
@@ -795,6 +964,8 @@ class Desk:
                 if messagebox.askyesno("数据复核", "已生成本地 HTML 和 JSON。现在打开复核报告吗？"):
                     webbrowser.open(v.resolve().as_uri())
             if kind == "error":
+                if self.workspace:
+                    self.workspace.mark_warning()
                 messagebox.showerror("运行失败", v)
         self.w.after(100, self.poll)
 
@@ -810,7 +981,10 @@ def main(initial=None):
     product = product_name()
     if sys.argv[1:] == ["--apply-update"]:
         sys.exit(run_helper(product))
-    if sys.argv[1:] == ["--self-test"] and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION:
+    if (
+        sys.argv[1:] == ["--self-test"]
+        and os.getenv("PAPERBRIDGE_EXPECT_VERSION", VERSION) != VERSION
+    ):
         sys.exit(10)
 
     win = tk.Tk()
@@ -867,7 +1041,10 @@ def main(initial=None):
                     sys.exit(4)
                 if report["files"][1]["sheets"][0]["counts"] != {"相邻加减常数": 1}:
                     sys.exit(5)
-                if {x["rule"] for x in report["fragments"]} != {"片段数值相同", "片段三位小数部分相同"}:
+                if {x["rule"] for x in report["fragments"]} != {
+                    "片段数值相同",
+                    "片段三位小数部分相同",
+                }:
                     sys.exit(6)
                 if "B1:I1" not in html.read_text(encoding="utf8"):
                     sys.exit(7)

@@ -11,6 +11,7 @@ from link_cli import public_rows
 from link_core import Bridge, job_of
 from link_view import detail_text, elapsed, phase, tone, transfer_label
 from paperbridge import record, sha, slug, write_json
+from test_rc4_identity import BODY, document
 
 
 class ReceiptTest(unittest.TestCase):
@@ -28,7 +29,9 @@ class ReceiptTest(unittest.TestCase):
         (self.jid,) = self.client.submit([doi])
         self.base = self.jid + ".r0001"
         self.ack = self.base + ".ack"
-        self.pdf = b"synthetic paper; no actual content"
+        self.pdf = document(
+            [(20, 700, "Synthetic article for delivery testing")], [(20, 700, BODY)]
+        )
         self.csv = b"x,y\n3,15\n"
         folder = self.campus.library / slug(doi)
         folder.mkdir()
@@ -43,7 +46,7 @@ class ReceiptTest(unittest.TestCase):
                 "file": "main.pdf",
                 "bytes": len(self.pdf),
                 "sha256": sha(self.pdf),
-                "pages": 3,
+                "pages": 2,
                 "source": url,
                 "method": "citation_pdf_url",
             },
@@ -56,7 +59,9 @@ class ReceiptTest(unittest.TestCase):
                     "label": "Data",
                 }
             ],
-            "events": [{"code": "challenge", "url": url, "message": r"C:\private\file " + self.secret}],
+            "events": [
+                {"code": "challenge", "url": url, "message": r"C:\private\file " + self.secret}
+            ],
             "attachment_tasks": [{"url": url, "status": "待补取"}],
         }
         (folder / "main.pdf").write_bytes(self.pdf)
@@ -223,7 +228,9 @@ class ReceiptTest(unittest.TestCase):
         self.assertIsNone(received["details"])
         self.assertEqual(received["rev"], 2)
         self.assertTrue(self.state(self.campus)["confirmed_at"])
-        self.assertEqual((self.client.library / received["dest"] / "main.pdf").read_bytes(), self.pdf)
+        self.assertEqual(
+            (self.client.library / received["dest"] / "main.pdf").read_bytes(), self.pdf
+        )
 
     def test_boolean_is_not_a_revision(self):
         first = self.mail.receive(self.base)
