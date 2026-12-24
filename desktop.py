@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlsplit
 
+import browser_fallback
 import paper_versions as editions
 from handoff import campus_preview
 from inbound import validate_text
@@ -113,7 +114,7 @@ def next_step(row):
                 + ("。失败截图 " + shot if shot else "")
                 + "；也可使用“浏览器接管”手动处理。"
             )
-        return "使用“浏览器接管”检查访问权限。如遇验证，请等待页面加载，按需手动完成。"
+        return "可点击“初次验证”在软件专用浏览器中完成一次验证；也可使用“浏览器接管”手动处理。"
     if state in ("input", "ambiguous"):
         return "核对下方输入或候选项，使用准确的 DOI 重新提交。"
     if state == "network":
@@ -380,8 +381,10 @@ class Desk:
         self.table.bind("<Double-Button-1>", self.open_dir)
         ops = row(6, (9, 8))
         self.local_ops = ops
+        self.verify_button = ttk.Button(ops, text="初次验证", command=self.verify)
+        self.verify_button.pack(side="left")
         self.takeover = ttk.Button(ops, text="浏览器接管", command=self.browser)
-        self.takeover.pack(side="left")
+        self.takeover.pack(side="left", padx=(6, 0))
         self.attach = ttk.Button(ops, text="导入正文", command=self.import_pdf)
         self.attach.pack(side="left", padx=6)
         self.extra = ttk.Button(ops, text="导入附件", command=self.import_extra)
@@ -463,7 +466,7 @@ class Desk:
         )
         self.update_path()
         self.say(
-            "同一主机请求间隔至少 4 秒。遇到验证后可选中任务并点击“浏览器接管”，由您在普通浏览器中完成验证。"
+            "同一主机请求间隔至少 4 秒。遇到验证可点击“初次验证”，在软件专用浏览器中完成一次；完成后关闭该窗口。"
         )
         w.after(100, self.poll)
         if workspace is None:
@@ -610,6 +613,36 @@ class Desk:
 
     def writable(self):
         return not self.busy and (self.workspace is None or self.workspace.allow_local())
+
+    def verify(self):
+        """Open the software's own browser profile for a one-time site check."""
+        if not self.writable():
+            return
+        r = self.current()
+        raw = ""
+        if r:
+            try:
+                raw = r.get("article") or (doi_url(r["doi"]) if r.get("doi") else "")
+                url = clean_url(validate_text(raw))
+                parts = urlsplit(url)
+                if "\\" in raw or "%" in parts.netloc or parts.port not in (None, 80, 443):
+                    url = ""
+            except (TypeError, ValueError):
+                url = ""
+        else:
+            url = ""
+        if not url:
+            url = "https://www.sciencedirect.com/"
+        if not browser_fallback.open_verification_browser(url):
+            messagebox.showinfo(
+                "无法打开",
+                "未找到可用的 Microsoft Edge 或 Google Chrome，无法打开验证窗口。",
+            )
+            return
+        self.say(
+            "已打开初次验证窗口（软件专用浏览器配置）。"
+            "请完成验证后关闭整个窗口，之后自动任务会复用该会话。"
+        )
 
     def browser(self):
         if not self.writable():
@@ -896,6 +929,7 @@ class Desk:
             self.attach,
             self.extra,
             self.takeover,
+            self.verify_button,
             self.start,
             self.history,
             self.location,

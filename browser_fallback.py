@@ -171,6 +171,38 @@ def _profile_dir():
     return Path(base) / "PaperBridgeBrowser" / "profile"
 
 
+def open_verification_browser(url):
+    """Open a manual browser window using the same persistent profile."""
+    executable = browser_path()
+    if not executable:
+        return False
+    try:
+        profile = _profile_dir()
+        profile.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        subprocess.Popen(
+            [
+                executable,
+                f"--user-data-dir={profile}",
+                "--start-maximized",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-session-crashed-bubble",
+                "--new-window",
+                url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+    except OSError:
+        return False
+    return True
+
+
 def _stop_process(process):
     if process is None:
         return
@@ -437,6 +469,84 @@ class _BrowserWeb:
         raise last or Problem("network", "浏览器下载失败")
 
 
+def _science_direct_pdf_tab(url):
+    parts = urlsplit(url)
+    return (parts.hostname or "").lower().endswith("sciencedirect.com") and "/pdfft" in parts.path.lower()
+
+
+def _pdf_asset_url(url):
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return host.endswith("pdf.sciencedirectassets.com") or parts.path.lower().endswith(".pdf")
+
+
+def _pdf_from_page(cdp):
+    expression = r"""(async () => {
+      try {
+        const response = await fetch(location.href, {credentials: 'include'});
+        const contentType = response.headers.get('content-type') || '';
+        const buffer = await response.arrayBuffer();
+        if (!/pdf/i.test(contentType) || buffer.byteLength > __LIMIT__) {
+          return {status: response.status, type: contentType, len: buffer.byteLength};
+        }
+        const blob = new Blob([buffer], {type: contentType});
+        const encoded = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error || new Error('read failed'));
+          reader.readAsDataURL(blob);
+        });
+        return {
+          status: response.status,
+          type: contentType,
+          len: buffer.byteLength,
+          data: String(encoded).slice(String(encoded).indexOf(',') + 1)
+        };
+      } catch (error) {
+        return {error: String(error)};
+      }
+    })()""".replace("__LIMIT__", str(LIMIT))
+    try:
+        result = cdp.evaluate(expression, await_promise=True, timeout=180)
+    except Exception:
+        return b""
+    if not isinstance(result, dict) or result.get("error"):
+        return b""
+    if "pdf" not in str(result.get("type") or "").lower():
+        return b""
+    try:
+        data = base64.b64decode(result.get("data") or "")
+    except Exception:
+        return b""
+    return data if data.startswith(b"%PDF-") else b""
+
+
+def _pdf_via_tab(cdp, url, stop, timeout=60):
+    if stop():
+        raise InterruptedError("已停止")
+    navigation = cdp.call("Page.navigate", {"url": url}, timeout=30)
+    if navigation.get("errorText"):
+        return b"", ""
+    deadline = time.monotonic() + timeout
+    final = ""
+    while time.monotonic() < deadline:
+        if stop():
+            raise InterruptedError("已停止")
+        try:
+            state = cdp.evaluate(_STATE_JS, timeout=10)
+        except Exception:
+            state = None
+        if isinstance(state, dict):
+            final = state.get("url") or final
+            if _pdf_asset_url(final) and state.get("ready") == "complete":
+                time.sleep(2)
+                data = _pdf_from_page(cdp)
+                if data:
+                    return data, final
+        time.sleep(1.5)
+    return b"", final
+
+
 def fetch(
     url,
     folder,
@@ -498,6 +608,7 @@ def fetch(
             if candidate is None:
                 profile = tempfile.mkdtemp(prefix=PROFILE_PREFIX)
                 temporary_profile = True
+                log("  持久化浏览器配置不可用，本次使用临时配置")
             else:
                 profile = str(candidate)
                 temporary_profile = False
@@ -601,7 +712,18 @@ def fetch(
                 return fail("页面加载超时，未能自动进入文章页")
             return fail("网站验证未自动通过（等待超时）")
 
+        host = (urlsplit(final or url).hostname or "").lower()
         log("  浏览器已进入文章页")
+        if host.endswith("sciencedirect.com"):
+            time.sleep(4)
+            try:
+                refreshed = cdp.evaluate(_STATE_JS, timeout=10)
+            except Exception:
+                refreshed = None
+            if isinstance(refreshed, dict):
+                final = refreshed.get("url") or final
+                title = refreshed.get("title") or title
+                state = refreshed
         html = cdp.evaluate(
             "document.documentElement ? document.documentElement.outerHTML : ''", timeout=30
         )
@@ -617,11 +739,31 @@ def fetch(
         except Exception:
             return fail("无法读取文章页框架")
         web = _BrowserWeb(cdp, frame_id, final or url, stop)
+
+        def success(data, source):
+            if during is not None:
+                try:
+                    during(info, web, data, source)
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    log("  浏览器附件收集异常 · " + type(exc).__name__)
+            return {
+                "ok": True,
+                "reason": "",
+                "screenshot": "",
+                "report": "",
+                "url": clean_url(final or url) or "",
+                "title": title[:300],
+                "pdf": data,
+                "source": source,
+                "info": info,
+            }
+
         candidates = []
         for candidate in list(info.get("main", {})) + list(extra):
             if candidate and candidate not in candidates:
                 candidates.append(candidate)
-        host = (urlsplit(final or url).hostname or "").lower()
         doi = info.get("doi") or ""
         if not doi:
             match = re.search(r"(10\.\d{4,9}/[^?#]+)", urlsplit(final or url).path)
@@ -652,6 +794,13 @@ def fetch(
                 failed = "正文地址未通过安全校验"
                 continue
             log("  浏览器下载正文 · " + urlsplit(safe).hostname)
+            if _science_direct_pdf_tab(safe):
+                log("  浏览器处理 PDF 下载验证 · " + urlsplit(safe).hostname)
+                data, _ = _pdf_via_tab(cdp, safe, stop)
+                if data:
+                    return success(data, safe)
+                failed = "PDF 下载验证页未返回 PDF 文档"
+                continue
             for attempt in range(3):
                 _pause(stop)
                 data, headers, status, error = _load_resource(
@@ -670,24 +819,7 @@ def fetch(
                         continue
                     break
                 if data.startswith(b"%PDF-"):
-                    if during is not None:
-                        try:
-                            during(info, web, data, safe)
-                        except InterruptedError:
-                            raise
-                        except Exception as exc:
-                            log("  浏览器附件收集异常 · " + type(exc).__name__)
-                    return {
-                        "ok": True,
-                        "reason": "",
-                        "screenshot": "",
-                        "report": "",
-                        "url": clean_url(final or url) or "",
-                        "title": title[:300],
-                        "pdf": data,
-                        "source": safe,
-                        "info": info,
-                    }
+                    return success(data, safe)
                 try:
                     check_response(status, data, headers)
                     failed = "服务器未返回 PDF 文档"

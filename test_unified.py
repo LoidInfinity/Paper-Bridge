@@ -68,6 +68,18 @@ class IntegratedApp(unittest.TestCase):
         self.assertEqual(self.local.input.get("1.0", "end-1c"), first)
         self.assertFalse(self.app.busy())
 
+    def test_initial_verification_button_opens_software_profile(self):
+        self.assertEqual(self.local.verify_button.cget("text"), "初次验证")
+        with (
+            patch.object(self.local, "current", return_value=None),
+            patch.object(self.local, "writable", return_value=True),
+            patch(
+                "browser_fallback.open_verification_browser", return_value=True
+            ) as opened,
+        ):
+            self.local.verify()
+        opened.assert_called_once_with("https://www.sciencedirect.com/")
+
     def test_selected_row_and_invalid_batch(self):
         self.local.add(
             {"state": "manual", "input": "Example article", "doi": "10.1234/test", "reason": "test"}

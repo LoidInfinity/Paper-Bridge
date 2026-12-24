@@ -905,8 +905,14 @@ class Collector:
         if (
             not focus
             and want_main()
+            and not r.get("main")
             and self.browser
-            and set(codes) & {"challenge", "access", "preview", "network"}
+            and (
+                set(codes) & {"challenge", "access", "preview", "network"}
+                or not got_html
+                or "elsevier" in host(r.get("article") or "")
+                or "sciencedirect" in host(r.get("article") or "")
+            )
         ):
             target = r.get("article") or url
 

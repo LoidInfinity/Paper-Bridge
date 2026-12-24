@@ -211,6 +211,37 @@ class BrowserStates(unittest.TestCase):
             info["si"],
         )
 
+    def test_science_direct_pdf_challenge_detection(self):
+        self.assertTrue(
+            bf._science_direct_pdf_tab(
+                "https://www.sciencedirect.com/science/article/pii/S0360544221019009/pdfft?md5=x"
+            )
+        )
+        self.assertFalse(
+            bf._science_direct_pdf_tab(
+                "https://www.sciencedirect.com/science/article/pii/S0360544221019009"
+            )
+        )
+        self.assertTrue(
+            bf._pdf_asset_url(
+                "https://pdf.sciencedirectassets.com/271090/1-s2.0-S0360544221019009/main.pdf?x=1"
+            )
+        )
+
+    def test_verification_browser_uses_persistent_profile(self):
+        with tempfile.TemporaryDirectory() as root:
+            with (
+                patch.object(bf, "browser_path", return_value="msedge.exe"),
+                patch.object(bf, "_profile_dir", return_value=Path(root)),
+                patch.object(bf.subprocess, "Popen") as popen,
+            ):
+                self.assertTrue(
+                    bf.open_verification_browser("https://example.org/start")
+                )
+        arguments = popen.call_args.args[0]
+        self.assertIn("--user-data-dir=" + root, arguments)
+        self.assertEqual(arguments[-1], "https://example.org/start")
+
     def test_extensionless_data_is_collected(self):
         class FakeWeb:
             headers = {
