@@ -1,5 +1,6 @@
 """Exercise the real combined Tk pages without accessing a user profile or starting network services."""
 
+import queue
 import tempfile
 import time
 import tkinter as tk
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from desktop import Desk
+from link_key import new_code
 from link_core import folder_of
 from paperbridge import Collector, record, sha, write_json
 from release_check import check_tag
@@ -86,6 +88,62 @@ class IntegratedApp(unittest.TestCase):
         self.assertEqual(self.app.bridge_signal.level, 4)
         self.app.bridge.quality.set("1|弱|中继连接")
         self.assertEqual(self.app.bridge_signal.level, 1)
+
+    def _new_connection(self, label, role):
+        record = self.app.connection_store.add(label, role)
+        self.app.connection_records.append(record)
+        window = self.app._create_bridge_window(record)
+        self.app._refresh_bridge_selector()
+        self.app._refresh_connections(schedule=False)
+        return record, window
+
+    def test_new_connection_gets_own_profile_and_switches(self):
+        record, window = self._new_connection("B 学校", "campus")
+        self.assertNotEqual(window.home, self.app.home)
+        self.assertEqual(window.role.get(), "campus")
+        self.assertEqual(window.path.get(), str(self.app.local.root))
+        self.app._set_active_bridge(record.key)
+        self.assertIs(self.app.bridge, window)
+        self.assertEqual(self.app.bridge_selector.get(), "B 学校")
+        self.assertTrue(self.app.connection_table.exists(record.key))
+
+    def test_campus_preloads_key_without_starting(self):
+        record, window = self._new_connection("预置发起端", "campus")
+        window.code.set(new_code())
+        window.box.set(str(self.base / "exchange"))
+        window.path.set(str(self.app.local.root))
+        self.assertTrue(window.save_settings())
+        self.assertTrue((record.home / "settings.json").is_file())
+        self.assertEqual(window.worker, None)
+        self.app._refresh_connections(schedule=False)
+        values = self.app.connection_table.item(record.key, "values")
+        self.assertEqual(values[2], "已预置")
+
+    def test_start_limit_counts_running_client_connections(self):
+        windows = []
+        for index in range(5):
+            _record, window = self._new_connection(f"校内端 {index}", "client")
+            windows.append(window)
+        target = windows[-1]
+        running = [self.app.bridge_windows["default"], *windows[:-1]]
+        for window in running:
+            window.worker = object()
+        config = {"role": "client", "library": str(self.base / "other")}
+        with patch("unified.messagebox.showinfo") as info:
+            self.assertFalse(self.app.allow_bridge(config, window=target))
+        info.assert_called_once()
+        running[0].worker = None
+        self.assertTrue(self.app.allow_bridge(config, window=target))
+
+    def test_external_submission_queues_the_same_item(self):
+        b = self.bridge
+        b.worker = object()
+        b.tasks = queue.Queue()
+        b.submit_external(["10.1234/elsewhere"])
+        self.assertEqual(
+            b.tasks.get_nowait(), ("send", ["10.1234/elsewhere"])
+        )
+        b.worker = None
 
     def test_selected_row_and_invalid_batch(self):
         self.local.add(

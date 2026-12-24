@@ -141,6 +141,7 @@ class Window:
         self.mail = queue.Queue()
         self.tasks = queue.Queue()
         self.closing = False
+        self.after_id = None
         self.rows = {}
         self.last_detail = ""
         self.search = tk.StringVar()
@@ -228,9 +229,17 @@ class Window:
             self.control.append(b)
         self.toggle = ttk.Button(bar, text="保存并启动", style="Run.TButton", command=self.start)
         self.toggle.pack(side="right")
+        self.save = ttk.Button(bar, text="保存配置", command=self.save_settings)
+        self.save.pack(side="right", padx=8)
+        self.control.append(self.save)
         self.pair = ttk.Button(bar, text="双机配对", command=self.pair_dialog)
         self.pair.pack(side="right", padx=8)
         self.control.append(self.pair)
+        if workspace:
+            self.elsewhere = ttk.Button(
+                bar, text="向其他校内端重试", command=self.retry_elsewhere
+            )
+            self.elsewhere.pack(side="right", padx=8)
         self.panel_toggle = ttk.Button(bar, text="收起配置", command=self.toggle_panel)
         self.panel_toggle.pack(side="right", padx=(4, 0))
         self.collapsed = False
@@ -388,7 +397,7 @@ class Window:
         self.active(False)
         if workspace is None:
             w.protocol("WM_DELETE_WINDOW", self.close)
-        w.after(180, self.poll)
+        self.after_id = w.after(180, self.poll)
 
     def toggle_panel(self):
         self.collapsed = not self.collapsed
@@ -418,6 +427,10 @@ class Window:
         self.table.delete(*self.table.get_children())
         self.populate([])
         self.generate.configure(state="normal" if client else "disabled")
+        if hasattr(self, "elsewhere"):
+            self.elsewhere.configure(
+                state="normal" if client and self.worker is not None else "disabled"
+            )
 
     def pair_dialog(self):
         try:
@@ -531,18 +544,16 @@ class Window:
             text="停止" if on else "保存并启动",
             command=self.halt if on else self.start,
         )
+        if hasattr(self, "elsewhere"):
+            self.elsewhere.configure(
+                state="normal" if on and self.role.get() == "client" else "disabled"
+            )
 
     def start(self):
-        cfg = dict(
-            role=self.role.get(),
-            exchange=self.box.get().strip(),
-            library=self.path.get().strip(),
-            code=self.code.get().strip(),
-            share=self.role.get() == "campus" and self.share.get(),
-            oa=self.role.get() == "campus" and self.oa.get(),
-            peer=self.peer,
-        )
-        if self.worker or (self.workspace and not self.workspace.allow_bridge(cfg)):
+        cfg = self.config()
+        if self.worker or (
+            self.workspace and not self.workspace.allow_bridge(cfg, window=self)
+        ):
             return
         if cfg["share"] and not messagebox.askyesno(
             "文件回传",
@@ -559,6 +570,34 @@ class Window:
         self.status.set("正在检查配置…")
         self.worker = threading.Thread(target=self.loop, args=(cfg,), daemon=True)
         self.worker.start()
+
+    def config(self):
+        return dict(
+            role=self.role.get(),
+            exchange=self.box.get().strip(),
+            library=self.path.get().strip(),
+            code=self.code.get().strip(),
+            share=self.role.get() == "campus" and self.share.get(),
+            oa=self.role.get() == "campus" and self.oa.get(),
+            peer=self.peer,
+        )
+
+    def save_settings(self):
+        cfg = self.config()
+        if not cfg["exchange"] or not cfg["library"]:
+            return messagebox.showinfo("保存配置", "请先选择交换目录和本地目录。", parent=self.w)
+        try:
+            self.home.mkdir(parents=True, exist_ok=True)
+            configure(self.home, cfg)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return messagebox.showerror("保存配置", str(exc), parent=self.w)
+        if self.workspace:
+            self.workspace.connection_saved(self, cfg)
+        self.status.set("已保存配置")
+        self.activity.set(
+            "配置和密钥已保存；连接尚未启动。发起端可在稍后上线，校内端只需保留该密钥。"
+        )
+        return True
 
     def halt(self):
         self.stop.set()
@@ -582,6 +621,17 @@ class Window:
             arg = jid
         self.tasks.put((kind, arg))
         self.activity.set("操作已排队，正在等待处理…")
+
+    def retry_elsewhere(self):
+        if self.workspace:
+            self.workspace.retry_elsewhere(self)
+
+    def submit_external(self, items):
+        if self.worker is None:
+            return False
+        self.tasks.put(("send", items))
+        self.activity.set("已排队：向本校内端查询同一文献。")
+        return True
 
     def loop(self, cfg):
         log = lambda msg: self.mail.put(("log", msg))
@@ -700,7 +750,22 @@ class Window:
         if self.closing and self.worker is None:
             self.w.destroy()
         else:
-            self.w.after(180, self.poll)
+            self.after_id = self.w.after(180, self.poll)
+
+    def dispose(self):
+        self.closing = True
+        if self.worker is not None:
+            raise ValueError("请先停止这个连接")
+        if self.after_id is not None:
+            try:
+                self.w.after_cancel(self.after_id)
+            except tk.TclError:
+                pass
+            self.after_id = None
+        try:
+            self.w.destroy()
+        except tk.TclError:
+            pass
 
     def populate(self, rows):
         self.rows = {j["id"]: j for j in rows}
@@ -708,7 +773,7 @@ class Window:
 
     def refresh_tables(self):
         # Project the current channel, never the filtered table or raw mailbox files.
-        if self.workspace:
+        if self.workspace and self.workspace.is_active_bridge(self):
             self.workspace.local.sync_campus(
                 self.rows.values() if self.role.get() == "campus" else ()
             )
