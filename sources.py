@@ -420,6 +420,8 @@ def article_info(data, url):
         direct = short.split("#")[0]
         if not direct or clean_url(urljoin(url, href)) == clean_url(url):
             continue
+        if re.search(r"/(?:rss|atom|feed)(?:/|$)|\.(?:rss|atom)(?:$|[?#])", direct):
+            continue
         if REPOSITORY.search(direct) and not DATA_PATH.search(direct):
             add(refs, href, label[:100] or "数据仓库")
             continue

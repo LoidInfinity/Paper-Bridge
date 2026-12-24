@@ -54,10 +54,25 @@ TYPES = {
 }
 CAP = 250 * 1024 * 1024
 MAX_FILES = 24
+PATH_SUFFIX = re.compile(
+    r"/(pdf|mov|mp4|webm|avi|xlsx?|csv|tsv|zip|docx?|pptx?|dat|json|txt|mat|h5|hdf5|"
+    r"cif|npz|npy|sav|dta|opj|opju|xml)/",
+    re.I,
+)
 
 
 def suffix(path):
     return Path(path).suffix.lower().lstrip(".")
+
+
+def url_suffix(url):
+    """Some publishers expose files as ``.../pdf/id/`` without an extension."""
+    path = urlsplit(url).path
+    ext = suffix(path)
+    if ext:
+        return ext
+    match = PATH_SUFFIX.search(path)
+    return match.group(1).lower() if match else ""
 
 
 def filename(url, headers):
@@ -81,7 +96,7 @@ def category(ext, label):
 
 def priority(pair):
     url, label = pair
-    ext = suffix(urlsplit(url).path)
+    ext = url_suffix(url)
     if DATA_LABEL.search(label + " " + url):
         return 0
     if ext in TABLES | ARCHIVES:
@@ -219,7 +234,7 @@ def collect(web, folder, r, links, note, save, pdf_reader, video=False):
     used = 0
     processed = set()
     for url, label in sorted(links.items(), key=priority):
-        ext = suffix(urlsplit(url).path)
+        ext = url_suffix(url)
         source = clean_url(url)
         if not source or source in processed or source == r.get("article"):
             continue

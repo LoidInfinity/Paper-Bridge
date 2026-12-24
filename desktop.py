@@ -38,6 +38,8 @@ EVENT_NAMES = {
     "mismatch": "文章 DOI 不符",
     "size": "文件超限",
     "attachment_error": "附件处理异常",
+    "browser": "浏览器自动化",
+    "browser_fail": "浏览器自动化失败",
 }
 
 
@@ -100,6 +102,15 @@ def next_step(row):
     if state == "review":
         return "打开论文目录核对候选 PDF。升级后可重新获取原 DOI，优先复核来源可确认的候选。"
     if state == "manual":
+        failure = row.get("browser_failure")
+        if isinstance(failure, dict):
+            shot = failure.get("screenshot") or ""
+            return (
+                "自动浏览器未完成："
+                + str(failure.get("reason") or "未完成")
+                + ("。失败截图 " + shot if shot else "")
+                + "；也可使用“浏览器接管”手动处理。"
+            )
         return "使用“浏览器接管”检查访问权限。如遇验证，请等待页面加载，按需手动完成。"
     if state in ("input", "ambiguous"):
         return "核对下方输入或候选项，使用准确的 DOI 重新提交。"
@@ -126,6 +137,14 @@ def task_details(row):
         lines.append(row["security_warning"])
     if row.get("excluded_warning"):
         lines.append(row["excluded_warning"])
+    failure = row.get("browser_failure")
+    if isinstance(failure, dict):
+        if failure.get("reason"):
+            lines.append("浏览器自动化失败  " + str(failure["reason"]))
+        if failure.get("screenshot"):
+            lines.append("失败截图  " + str(failure["screenshot"]))
+        if failure.get("report"):
+            lines.append("失败记录  " + str(failure["report"]))
     if main:
         try:
             domain = urlsplit(main.get("source", "")).hostname
@@ -914,6 +933,7 @@ class Desk:
             self.stop.is_set,
             video=self.video.get(),
             refresh=self.refresh.get() and not manual,
+            browser=True,
         )
 
         def work():

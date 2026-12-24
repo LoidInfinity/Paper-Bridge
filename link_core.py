@@ -372,9 +372,14 @@ class Bridge:
             dest = self.library / folder_of(row["item"])
             if broken_link(dest) or dest.resolve().parent != self.library:
                 raise ValueError("请检查本地文献库目录")
-            result = Collector(self.library, si=True, oa=self.oa, stop=self.stop, log=on_log).run(
-                [row["item"]]
-            )
+            result = Collector(
+                self.library,
+                si=True,
+                oa=self.oa,
+                stop=self.stop,
+                log=on_log,
+                browser=True,
+            ).run([row["item"]])
         except Exception as exc:
             self.log("校内获取异常 · " + type(exc).__name__)
             self.offer(row, notice="error")

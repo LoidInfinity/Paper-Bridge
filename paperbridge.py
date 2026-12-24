@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import pypdfium2 as pdfium
 
 import attachments
+import browser_fallback
 import diagnostics
 import quarantine
 from inbound import InboundError, validate_text
@@ -339,7 +340,15 @@ def _review_data(path, digest, supplements):
 
 class Collector:
     def __init__(
-        self, root=LIB, si=True, oa=True, log=print, stop=lambda: False, video=False, refresh=False
+        self,
+        root=LIB,
+        si=True,
+        oa=True,
+        log=print,
+        stop=lambda: False,
+        video=False,
+        refresh=False,
+        browser=False,
     ):
         self.root = Path(root).expanduser().resolve()
         self.si = si
@@ -348,6 +357,7 @@ class Collector:
         self.stop = stop
         self.video = video
         self.refresh = refresh
+        self.browser = browser
         self.web = Web(stop, self.root)
 
     def add_local(self, folder_name, files):
@@ -647,6 +657,22 @@ class Collector:
                 if try_main(data, src, kind, rechecking=True):
                     return True
 
+        def check_page_text(page):
+            try:
+                for value in (
+                    page.get("title", ""),
+                    page.get("availability", ""),
+                    *dict(page.get("refs") or {}).values(),
+                    *dict(page.get("si") or {}).values(),
+                    *dict(page.get("other") or {}).values(),
+                ):
+                    if isinstance(value, str):
+                        validate_text(value, multiline=True)
+            except InboundError:
+                # The surrounding HTML can include a session or a signed URL.
+                snippet = value[:8192] if isinstance(value, str) else ""
+                quarantine.isolate(self.root, snippet.encode("utf-8", "replace"), "metadata")
+
         promoted = same_paper and recheck(prev)
         if promoted and not self.refresh:
             complete = (
@@ -668,6 +694,7 @@ class Collector:
                 si[x["url"]] = x["label"]
         seen = set()
         got_html = False
+        browser_attachments_done = False
         try:
             note("landing", "读取文章页", url)
             data, at = self.web.get(url)
@@ -679,19 +706,7 @@ class Collector:
                     try_main(data, at, "直接 PDF")
             else:
                 page = article_info(data, at)
-                try:
-                    for value in (
-                        page["title"],
-                        page["availability"],
-                        *page["refs"].values(),
-                        *page["si"].values(),
-                        *page["other"].values(),
-                    ):
-                        validate_text(value, multiline=True)
-                except InboundError:
-                    # The surrounding HTML can include a session or a signed URL.
-                    snippet = value[:8192] if isinstance(value, str) else ""
-                    quarantine.isolate(self.root, snippet.encode("utf-8", "replace"), "metadata")
+                check_page_text(page)
                 if r["doi"] and page["doi"] and r["doi"] != page["doi"]:
                     note("mismatch", "文章页 DOI 不一致，忽略该页面", at)
                 else:
@@ -791,7 +806,135 @@ class Collector:
                 raise
             except Problem as exc:
                 error(exc, "https://api.openalex.org/")
-        if self.si:
+        if (
+            not focus
+            and not r.get("main")
+            and self.browser
+            and set(codes) & {"challenge", "access", "preview"}
+        ):
+            target = r.get("article") or url
+
+            def browser_during(page, web, data, source):
+                nonlocal browser_attachments_done
+                if not self.si:
+                    return
+                browser_attachments_done = True
+                if not isinstance(page, dict):
+                    page = {}
+                check_page_text(page)
+                for x in prev.get("links", []):
+                    u = x.get("url", "")
+                    if (
+                        u
+                        and u != r["article"]
+                        and u != prev.get("article")
+                        and (
+                            attachments.suffix(urlsplit(u).path) in attachments.KNOWN
+                            or "type=supplementary" in u
+                        )
+                    ):
+                        si.setdefault(u, x.get("label", "旧版附件"))
+                for key in ("si", "other"):
+                    values = page.get(key)
+                    if isinstance(values, dict):
+                        si.update(values)
+                try:
+                    attachments.collect(
+                        web, folder, r, si, note, save, inspect_pdf, self.video
+                    )
+                except InterruptedError:
+                    note("stopped", "已暂停，已下载的附件保留在目录中。")
+                    raise
+                except Exception as exc:
+                    note(
+                        "attachment_error",
+                        "浏览器附件收集失败：" + type(exc).__name__,
+                        source,
+                    )
+                    r["si_checked"] = False
+                else:
+                    r["si_checked"] = (
+                        bool(
+                            page.get("doi")
+                            or page.get("title")
+                            or page.get("main")
+                            or page.get("si")
+                        )
+                        and not r.get("excluded")
+                        and all(
+                            t["status"] != "待补取"
+                            for t in r.get("attachment_tasks", [])
+                        )
+                    )
+
+            result = browser_fallback.fetch(
+                target,
+                folder,
+                log=self.log,
+                stop=self.stop,
+                extra=tuple(main),
+                during=browser_during,
+            )
+            info = result.get("info") or {}
+            if not isinstance(info, dict):
+                info = {}
+            if result.get("ok") and result.get("pdf"):
+                check_page_text(info)
+                if info.get("title") and not r.get("title"):
+                    try:
+                        validate_text(info["title"], multiline=True)
+                    except InboundError:
+                        pass
+                    else:
+                        r["title"] = info["title"]
+                if info.get("doi") and not r.get("doi"):
+                    r["doi"] = info["doi"]
+                if info.get("pages") and not r.get("expected_pages"):
+                    r["expected_pages"] = info["pages"]
+                if info.get("identity") and (
+                    not r.get("doi") or info.get("doi") == r.get("doi")
+                ):
+                    r["identity"] = info["identity"]
+                final = clean_url(result.get("url") or "")
+                if final:
+                    r["article"] = final
+                if info.get("availability"):
+                    r["availability"] = info["availability"]
+                if isinstance(info.get("refs"), dict):
+                    r["data_refs"] = [
+                        dict(label=v, url=clean_url(k))
+                        for k, v in info["refs"].items()
+                    ]
+                if isinstance(info.get("other"), dict):
+                    r["links"] = [
+                        {"label": label, "url": clean_url(link)}
+                        for link, label in info["other"].items()
+                    ][:40]
+                source = result.get("source") or target
+                note("browser", "浏览器自动化取得正文", source)
+                try:
+                    try_main(result["pdf"], source, "浏览器自动化")
+                except quarantine.Quarantined:
+                    raise
+                except Problem as exc:
+                    error(exc, source)
+            else:
+                reason = str(result.get("reason") or "未完成")
+                screenshot = str(result.get("screenshot") or "")
+                report = str(result.get("report") or "")
+                r["browser_failure"] = {
+                    "reason": reason,
+                    "screenshot": screenshot,
+                    "report": report,
+                    "url": result.get("url") or "",
+                    "at": stamp(),
+                }
+                message = "浏览器自动化失败：" + reason
+                if screenshot:
+                    message += "；截图 " + screenshot
+                note("browser_fail", message, target)
+                r["reason"] = message
+        if self.si and not browser_attachments_done:
             for x in prev.get("links", []):
                 u = x.get("url", "")
                 if (
@@ -831,7 +974,7 @@ class Collector:
                 and not r.get("excluded")
                 and all(t["status"] != "待补取" for t in r["attachment_tasks"])
             )
-        else:
+        elif not self.si:
             r["attachment_tasks"] = [
                 dict(label=label, url=clean_url(u), status="仅链接", reason="未启用附件")
                 for u, label in si.items()
@@ -936,6 +1079,7 @@ def cli():
     p.add_argument("-o", "--output", type=Path, default=LIB)
     p.add_argument("--no-si", action="store_true", help="不下载附件和数据")
     p.add_argument("--no-oa", action="store_true", help="不向 OpenAlex 查询公开版本")
+    p.add_argument("--no-browser", action="store_true", help="遇到网站验证时不启动浏览器自动化")
     p.add_argument("--attach", type=Path, help="为一个指定 DOI 核验并导入本地 PDF")
     p.add_argument("--video", action="store_true", help="也下载媒体附件")
     p.add_argument(
@@ -957,7 +1101,12 @@ def cli():
     if not items or (opt.attach and len(items) != 1):
         p.error("请提供条目，导入 PDF 时仅接受一个条目")
     results = Collector(
-        opt.output, not opt.no_si, not opt.no_oa, video=opt.video, refresh=opt.refresh
+        opt.output,
+        not opt.no_si,
+        not opt.no_oa,
+        video=opt.video,
+        refresh=opt.refresh,
+        browser=not opt.no_browser,
     ).run(items, manual=opt.attach)
     print(
         f"正文通过 {sum(i['state'] == 'done' for i in results)}，仅取附件 {sum(i['state'] == 'attachment' for i in results)}，共 {len(results)} 项 · {opt.output}"

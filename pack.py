@@ -35,6 +35,8 @@ SHA-256
 {SYNC_EXE_HASH}  {SYNC_EXE}
 """
 SOURCES = (
+    "browser_fallback.py",
+    "test_browser_fallback.py",
     "diagnostics.py",
     "inbound.py",
     "log_panel.py",
@@ -111,6 +113,7 @@ REQUIRED = (
     "charset-normalizer",
     "certifi",
     "idna",
+    "websocket-client",
 )
 OPTIONAL = (
     "typing-extensions",
