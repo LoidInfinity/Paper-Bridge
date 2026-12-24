@@ -82,8 +82,9 @@ def _allowed(name, product):
     if len(parts) == 1:
         return name in roots
     if parts[0] == "source":
-        return len(parts) == 2 and (
-            parts[1] == "LICENSE" or name.endswith((".py", ".md", ".ps1", ".txt", ".csv"))
+        return len(parts) in (2, 3) and (
+            (len(parts) == 2 and parts[1] == "LICENSE")
+            or name.endswith((".py", ".md", ".ps1", ".txt", ".csv"))
         )
     if parts[0] == "licenses":
         return not name.lower().endswith((".cmd", ".bat", ".exe", ".dll", ".ps1", ".com", ".lnk"))

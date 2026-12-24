@@ -59,12 +59,12 @@ class PairTests(unittest.TestCase):
                     binary()
 
     def test_pinned_executable(self):
-        root = Path(__file__).resolve().parent
+        root = Path(__file__).resolve().parent.parent
         if not any(
             (root / d / "syncthing.exe").exists()
             for d in ("vendor/syncthing-windows-amd64-v2.2.0", "../sync")
         ):
-            self.skipTest("Run fetch-sync.ps1 to verify the pinned component")
+            self.skipTest("Run tools\\fetch-sync.ps1 to verify the pinned component")
         self.assertEqual(binary().name, "syncthing.exe")
 
     @unittest.skipUnless(

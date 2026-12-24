@@ -43,7 +43,7 @@ sync-v1/
 *.pdf
 *.xls*
 *.csv
-!/offline-demo.csv
+!/samples/offline-demo.csv
 *.tsv
 *.doc*
 *.pem

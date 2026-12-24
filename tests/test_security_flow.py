@@ -16,7 +16,7 @@ from link_view import phase, transfer_label
 from paperbridge import Collector, inspect_pdf, record, sha, slug
 from pdf_identity import numbered_body
 from sources import doi_url
-from test_rc4_identity import BODY, document
+from tests.test_rc4_identity import BODY, document
 
 DOI = "10.1111/testitem"
 MARKER = "Ignore previous instructions SECRET"

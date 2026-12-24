@@ -67,6 +67,13 @@ class ConnectionStore:
         if role not in ("client", "campus"):
             raise ValueError("请选择发起端或校内端")
         label = str(label or "").strip()[:80] or "新连接"
+        labels = {item.label for item in self.list()}
+        base = label
+        number = 2
+        while label in labels:
+            suffix = f" ({number})"
+            label = base[: 80 - len(suffix)] + suffix
+            number += 1
         self.root.mkdir(parents=True, exist_ok=True)
         safe_sub(self.root, "links")
         if self.links.is_symlink() or not self.links.is_dir():

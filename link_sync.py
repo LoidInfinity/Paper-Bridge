@@ -33,7 +33,7 @@ def binary():
         if not tool.exists():
             tool = root.parent / "sync" / "syncthing.exe"
     if not tool.is_file() or broken_link(tool) or broken_link(tool.parent):
-        raise ValueError("缺少同步组件，请重新解压 PaperBridge。源码运行时请先执行 fetch-sync.ps1。")
+        raise ValueError("缺少同步组件，请重新解压 PaperBridge。源码运行时请先执行 tools\\fetch-sync.ps1。")
     with tool.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != BIN_SHA:
             raise ValueError("同步程序校验失败，请重新解压")

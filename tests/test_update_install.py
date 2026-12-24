@@ -110,6 +110,19 @@ class PortableUpdateTest(unittest.TestCase):
                 self.assertEqual(snapshot(self.root), new | PERSONAL)
                 self.assertFalse(list(self.root.glob(".pb-update*")))
 
+    def test_accepts_nested_source_layout(self):
+        new = package(
+            extras={
+                "source/tests/test_layout.py": b"test module",
+                "source/tools/build.ps1": b"build script",
+                "source/docs/START_HERE.txt": b"guide",
+                "source/samples/offline-demo.csv": b"a,b\n1,2\n",
+            }
+        )
+        check = Mock()
+        self.apply(new, check)
+        self.assertEqual(snapshot(self.root), new | PERSONAL)
+
     def test_failed_self_test_restores_previous_files_and_removes_new_ones(self):
         self.install_fixture(LINK)
         before = snapshot(self.root)

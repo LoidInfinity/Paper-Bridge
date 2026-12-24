@@ -11,7 +11,7 @@ from link_cli import public_rows
 from link_core import Bridge, job_of
 from link_view import detail_text, elapsed, phase, tone, transfer_label
 from paperbridge import record, sha, slug, write_json
-from test_rc4_identity import BODY, document
+from tests.test_rc4_identity import BODY, document
 
 
 class ReceiptTest(unittest.TestCase):

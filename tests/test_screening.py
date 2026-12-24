@@ -12,7 +12,7 @@ from paperbridge import HOME, Collector
 
 class ReviewTest(unittest.TestCase):
     def test_portable_sample(self):
-        result = s.scan([HOME / "offline-demo.csv"])
+        result = s.scan([HOME / "samples" / "offline-demo.csv"])
         self.assertFalse(result["fragment_partial"])
         self.assertEqual(len(result["fragments"]), 2)
         exact, tails = result["fragments"]
@@ -75,9 +75,9 @@ class ReviewTest(unittest.TestCase):
 
     def test_fragment_limits(self):
         with patch.object(s, "MAX_WINDOWS", 1):
-            result = s.scan([HOME / "offline-demo.csv"])
-        self.assertTrue(result["fragment_partial"])
-        self.assertIn("局部比对达到上限", s.html_report(result))
+            result = s.scan([HOME / "samples" / "offline-demo.csv"])
+            self.assertTrue(result["fragment_partial"])
+            self.assertIn("局部比对达到上限", s.html_report(result))
 
     def test_fragment_hash_collision(self):
         with patch.object(s, "hash", return_value=0, create=True):

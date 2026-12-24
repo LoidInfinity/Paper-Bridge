@@ -29,6 +29,13 @@ class ConnectionStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.remove(store.default())
 
+    def test_duplicate_labels_are_disambiguated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ConnectionStore(Path(temp))
+            store.add("同一名称", "client")
+            duplicate = store.add("同一名称", "campus")
+            self.assertEqual(duplicate.label, "同一名称 (2)")
+
 
 class _Window:
     def __init__(self, role, running=True):
@@ -62,4 +69,3 @@ class ConnectionLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

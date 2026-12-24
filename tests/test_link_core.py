@@ -11,7 +11,7 @@ from unittest.mock import patch
 from link_core import Bridge, job_of, lock_worker
 from link_wire import MAX_AGE, canonical
 from paperbridge import record, sha, slug, write_json
-from test_rc4_identity import BODY, document
+from tests.test_rc4_identity import BODY, document
 
 DOI = "10.1234/bridge-demo"
 TARGET = "https://www.nature.com/articles/s43018-023-00671-3#MOESM33"

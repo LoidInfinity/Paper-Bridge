@@ -1,4 +1,4 @@
-"""Build both portable layouts from one Windows executable and explicit source allowlists."""
+"""Build the portable Windows package from one executable and an explicit source allowlist."""
 
 import hashlib
 import io
@@ -9,9 +9,13 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from version import VERSION
 
-BASE = Path(__file__).resolve().parent
+BASE = ROOT
 SYNC_VERSION = "v2.2.0"
 SYNC_ZIP = BASE / "vendor" / f"syncthing-windows-amd64-{SYNC_VERSION}.zip"
 SYNC_ZIP_HASH = "b1d231de3656f3f0160f0cac88c6652da8e568827971a7b418b2c07de3184315"
@@ -19,8 +23,7 @@ SYNC_EXE_HASH = "e844a794eb7698dd2b9e315117cb3bdf90f79bdd8126badb77d6dd0e1a047ce
 SYNC_EXE = "sync/syncthing.exe"
 SYNC_NOTICE = f"""Syncthing {SYNC_VERSION} for Windows amd64
 
-PaperBridge embeds the unmodified syncthing.exe. The compatibility package
-also includes a separate copy for the previous Link updater.
+PaperBridge embeds the unmodified syncthing.exe.
 License: Mozilla Public License 2.0 (see LICENSE.txt)
 Contributors: AUTHORS.txt
 Project: https://syncthing.net/
@@ -29,76 +32,77 @@ Binary: https://github.com/syncthing/syncthing/releases/download/{SYNC_VERSION}/
 Source: https://github.com/syncthing/syncthing/tree/{SYNC_VERSION}
 Source archive: https://github.com/syncthing/syncthing/archive/refs/tags/{SYNC_VERSION}.zip
 
-For rebuilding, run fetch-sync.ps1 in the source directory.
+For rebuilding, run tools\\fetch-sync.ps1 from the source directory.
 SHA-256
 {SYNC_ZIP_HASH}  {SYNC_ZIP.name}
 {SYNC_EXE_HASH}  {SYNC_EXE}
 """
 SOURCES = (
+    "attachments.py",
     "browser_fallback.py",
-    "test_browser_fallback.py",
-    "diagnostics.py",
-    "inbound.py",
-    "log_panel.py",
-    "quarantine.py",
-    "test_campus_sync.py",
-    "test_diagnostics.py",
-    "test_inbound.py",
-    "test_quarantine.py",
-    "test_security_flow.py",
     "desktop.py",
-    "unified.py",
+    "diagnostics.py",
     "handoff.py",
-    "test_unified.py",
-    "test_handoff.py",
-    "test_upgrade.py",
-    "test_screening.py",
-    "test_paperbridge.py",
-    "test_rc4_identity.py",
-    "test_rc4_recheck.py",
-    "test_rc4_status.py",
-    "build.ps1",
-    "release_check.py",
-    "START_HERE.txt",
-    "LINK_GUIDE.txt",
-    "sample.txt",
-    "offline-demo.csv",
-    "link_core.py",
-    "link_details.py",
-    "link_view.py",
-    "link_payload.py",
-    "link_key.py",
-    "link_wire.py",
-    "link_sync.py",
-    "link_desktop.py",
+    "inbound.py",
     "link_cli.py",
-    "test_link_core.py",
-    "test_link_details.py",
-    "test_link_receipts.py",
-    "test_link_payload.py",
-    "test_link_key.py",
-    "test_link_sync.py",
-    "fetch-sync.ps1",
-    "build-link.ps1",
-    "pack_link.py",
-    "link-requirements.txt",
-    "version.py",
-    "updates.py",
-    "update_install.py",
-    "update_ui.py",
-    "test_updates.py",
-    "test_update_install.py",
-    "test_update_ui.py",
+    "link_connections.py",
+    "link_core.py",
+    "link_desktop.py",
+    "link_details.py",
+    "link_key.py",
+    "link_payload.py",
+    "link_sync.py",
+    "link_view.py",
+    "link_wire.py",
+    "log_panel.py",
+    "pacing.py",
+    "paper_versions.py",
     "paperbridge.py",
     "pdf_identity.py",
-    "paper_versions.py",
-    "test_paper_versions.py",
+    "quarantine.py",
     "sources.py",
-    "attachments.py",
-    "pacing.py",
     "screening.py",
+    "unified.py",
+    "update_install.py",
+    "update_ui.py",
+    "updates.py",
+    "version.py",
+    "tests/__init__.py",
+    "tests/test_browser_fallback.py",
+    "tests/test_campus_sync.py",
+    "tests/test_diagnostics.py",
+    "tests/test_handoff.py",
+    "tests/test_inbound.py",
+    "tests/test_link_connections.py",
+    "tests/test_link_core.py",
+    "tests/test_link_details.py",
+    "tests/test_link_key.py",
+    "tests/test_link_payload.py",
+    "tests/test_link_receipts.py",
+    "tests/test_link_sync.py",
+    "tests/test_paper_versions.py",
+    "tests/test_paperbridge.py",
+    "tests/test_quarantine.py",
+    "tests/test_rc4_identity.py",
+    "tests/test_rc4_recheck.py",
+    "tests/test_rc4_status.py",
+    "tests/test_screening.py",
+    "tests/test_security_flow.py",
+    "tests/test_unified.py",
+    "tests/test_update_install.py",
+    "tests/test_update_ui.py",
+    "tests/test_updates.py",
+    "tests/test_upgrade.py",
+    "tools/__init__.py",
+    "tools/build.ps1",
+    "tools/fetch-sync.ps1",
+    "tools/pack.py",
+    "tools/release_check.py",
+    "docs/START_HERE.txt",
+    "docs/LINK_GUIDE.txt",
+    "samples/sample.txt",
+    "samples/offline-demo.csv",
     "requirements.txt",
-    "pack.py",
 )
 REQUIRED = (
     "cryptography",
@@ -208,13 +212,19 @@ def self_test(exe):
     ).encode("ascii")
 
 
-def build_archive(name, docs, extras):
+def build_archive(name, extras):
     exe = BASE / "release" / "PaperBridge.exe"
     entry = name + ".exe"
     dest = BASE / f"{name}-{VERSION}-Windows-x64.zip"
     shared = ("LICENSE", "README.md")
+    docs = {
+        "START_HERE.txt": "docs/START_HERE.txt",
+        "sample.txt": "samples/sample.txt",
+        "offline-demo.csv": "samples/offline-demo.csv",
+    }
     files = {entry: exe}
-    files.update({doc: BASE / doc for doc in shared + docs})
+    files.update({doc: BASE / path for doc, path in docs.items()})
+    files.update({doc: BASE / doc for doc in shared})
     files.update({"source/" + f: BASE / f for f in SOURCES + shared})
     for p in files.values():
         if p.is_symlink() or not p.is_file() or p.resolve() != p:
@@ -275,10 +285,7 @@ def main():
             for name in ("LICENSE.txt", "AUTHORS.txt", "README.txt")
         },
     }
-    # Preserve the two rc.2 manifest allowlists. Each old updater validates its own
-    # entrypoint name and top-level files before it will run the new application.
-    build_archive("PaperBridge", ("sample.txt", "offline-demo.csv", "START_HERE.txt"), notices)
-    build_archive("PaperBridge-Link", ("LINK_GUIDE.txt",), {**notices, **sync})
+    build_archive("PaperBridge", notices)
 
 
 if __name__ == "__main__":

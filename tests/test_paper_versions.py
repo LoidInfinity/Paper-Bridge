@@ -14,7 +14,7 @@ from link_cli import public_rows
 from link_core import Bridge
 from link_payload import export_result
 from link_view import detail_text
-from test_rc4_identity import BODY, document
+from tests.test_rc4_identity import BODY, document
 
 DOI = "10.1038/test-edition"
 URL = "https://www.nature.com/articles/test-edition"

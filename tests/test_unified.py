@@ -6,14 +6,15 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
+from tkinter import ttk
 from unittest.mock import patch
 
 from desktop import Desk
 from link_key import new_code
 from link_core import folder_of
 from paperbridge import Collector, record, sha, write_json
-from release_check import check_tag
 from sources import doi_url
+from tools.release_check import check_tag
 from unified import Workspace, product_name
 from version import VERSION
 
@@ -144,6 +145,44 @@ class IntegratedApp(unittest.TestCase):
             b.tasks.get_nowait(), ("send", ["10.1234/elsewhere"])
         )
         b.worker = None
+
+    def test_retry_elsewhere_submits_to_another_running_campus(self):
+        source = self.bridge
+        record, target = self._new_connection("B 学校", "client")
+        target.worker = object()
+        rid = "c" * 32
+        source.table.insert("", "end", iid=rid)
+        source.table.focus(rid)
+        source.rows[rid] = {"id": rid, "item": "10.1234/not-subscribed"}
+        self.app.retry_elsewhere(source)
+
+        def find(widget):
+            if (
+                isinstance(widget, ttk.Button)
+                and widget.cget("text") == "提交到所选校内端"
+            ):
+                return widget
+            for child in widget.winfo_children():
+                found = find(child)
+                if found is not None:
+                    return found
+            return None
+
+        dialogs = [
+            child for child in self.win.winfo_children() if isinstance(child, tk.Toplevel)
+        ]
+        button = next(
+            (candidate for dialog in dialogs if (candidate := find(dialog)) is not None),
+            None,
+        )
+        self.assertIsNotNone(button)
+        button.invoke()
+        self.assertEqual(
+            target.tasks.get_nowait(),
+            ("send", ["10.1234/not-subscribed"]),
+        )
+        self.assertIs(self.app.bridge, target)
+        target.worker = None
 
     def test_selected_row_and_invalid_batch(self):
         self.local.add(

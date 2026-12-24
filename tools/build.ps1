@@ -1,8 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $previousCache = $env:PYINSTALLER_CONFIG_DIR
-Push-Location -LiteralPath $PSScriptRoot
+$Root = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $Root
 try {
-    $env:PYINSTALLER_CONFIG_DIR = Join-Path $PSScriptRoot 'build\cache'
+    $env:PYINSTALLER_CONFIG_DIR = Join-Path $Root 'build\cache'
     python -c "import sys,sysconfig; sys.exit(sysconfig.get_platform() != 'win-amd64')"
     if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required' }
     & (Join-Path $PSScriptRoot 'fetch-sync.ps1') -Offline
@@ -14,7 +15,7 @@ try {
         '--copy-metadata', 'pypdfium2', '--copy-metadata', 'cryptography',
         '--hidden-import', '_cffi_backend', '--hidden-import', 'link_cli',
         '--hidden-import', 'link_desktop', '--hidden-import', 'screening',
-        '--add-data', (Join-Path $PSScriptRoot 'vendor/syncthing-windows-amd64-v2.2.0/syncthing.exe:sync')
+        '--add-data', (Join-Path $Root 'vendor/syncthing-windows-amd64-v2.2.0/syncthing.exe:sync')
     )
     foreach ($module in @('numpy','PIL','lxml','matplotlib','scipy','pandas','IPython','pytest','cv2','chardet','OpenSSL')) {
         $options += @('--exclude-module', $module)
