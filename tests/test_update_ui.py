@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import update_ui as ui
-from updates import Release, UpdateError
+from ui import update_ui as ui
+from updater.updates import Release, UpdateError
 
 
 class UpdateControls(unittest.TestCase):
@@ -43,7 +43,7 @@ class UpdateControls(unittest.TestCase):
 
     def test_no_background_checks_when_disabled_or_recent(self):
         p = self.panel
-        with patch("update_ui.check_updates", return_value=None) as check:
+        with patch("ui.update_ui.check_updates", return_value=None) as check:
             p.automatic.set(False)
             p.change_settings()
             p.scheduled_check()
@@ -70,7 +70,7 @@ class UpdateControls(unittest.TestCase):
 
     def test_skipped_version_remains_available_manually_but_no_source_install(self):
         p = self.panel
-        with patch("update_ui.check_updates", return_value=self.found):
+        with patch("ui.update_ui.check_updates", return_value=self.found):
             p.open()
             self.drain()
             self.assertIn("Test release", p.notes.get("1.0", "end"))
@@ -87,7 +87,7 @@ class UpdateControls(unittest.TestCase):
     def test_channel_change_and_offline_error_leave_app_running(self):
         p = self.panel
         p.show()
-        with patch("update_ui.check_updates", side_effect=UpdateError("offline")) as check:
+        with patch("ui.update_ui.check_updates", side_effect=UpdateError("offline")) as check:
             p.channel.set("内测版")
             p.change_settings()
             self.drain()
@@ -101,10 +101,10 @@ class UpdateControls(unittest.TestCase):
         p = self.panel
         p.release = self.found
         with (
-            patch("update_ui.sys.frozen", True, create=True),
-            patch("update_ui.messagebox.askokcancel", return_value=False) as consent,
-            patch("update_ui.fetch_update") as fetch,
-            patch("update_ui.launch_helper") as launch,
+            patch("ui.update_ui.sys.frozen", True, create=True),
+            patch("ui.update_ui.messagebox.askokcancel", return_value=False) as consent,
+            patch("ui.update_ui.fetch_update") as fetch,
+            patch("ui.update_ui.launch_helper") as launch,
         ):
             p.show()
             self.busy = True

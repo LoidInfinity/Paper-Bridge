@@ -1,21 +1,29 @@
 """One user's client and campus queue. No inbound service, shell commands or transferable settings."""
 
 import re
-import sys
 import tempfile
 import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-import diagnostics
-import paper_versions as editions
-import quarantine
-from attachments import CAP, MAX_FILES, inspect_file
-from inbound import InboundError
-from link_details import has_pdf_candidate, make_details, validate_details
-from link_payload import check_result, export_result
-from link_wire import (
+from acquisition import paper_versions as editions
+from acquisition.attachments import CAP, MAX_FILES, inspect_file
+from acquisition.collector import (
+    HOME,
+    STATUS,
+    Collector,
+    inspect_pdf,
+    record,
+    save,
+    sha,
+    slug,
+    write_json,
+)
+from acquisition.sources import LIMIT, Problem, parse_input
+from bridge.details import has_pdf_candidate, make_details, validate_details
+from bridge.payload import check_result, export_result
+from bridge.wire import (
     ID,
     MAX_AGE,
     Mailbox,
@@ -26,17 +34,8 @@ from link_wire import (
     separate,
     validate_job,
 )
-from paperbridge import (
-    STATUS,
-    Collector,
-    inspect_pdf,
-    record,
-    save,
-    sha,
-    slug,
-    write_json,
-)
-from sources import LIMIT, Problem, parse_input
+from safety import diagnostics, quarantine
+from safety.inbound import InboundError
 
 NOTICES = {
     "pong": "双向连通",
@@ -171,11 +170,8 @@ class Bridge:
         self.role = role
         self.home = Path(home).resolve()
         self.library = Path(library).resolve()
-        program = (
-            Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-        )
         separate(Path(exchange), self.home, self.library)
-        if program.is_relative_to(Path(exchange).resolve()):
+        if HOME.is_relative_to(Path(exchange).resolve()):
             raise ValueError("请将程序放在交换目录以外，避免同步程序及配置")
         self.home.mkdir(parents=True, exist_ok=True)
         self.library.mkdir(parents=True, exist_ok=True)

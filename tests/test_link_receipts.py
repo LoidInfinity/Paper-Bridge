@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from link_cli import public_rows
-from link_core import Bridge, job_of
-from link_view import detail_text, elapsed, phase, tone, transfer_label
-from paperbridge import record, sha, slug, write_json
+from acquisition.collector import record, sha, slug, write_json
+from bridge.cli import public_rows
+from bridge.core import Bridge, job_of
+from bridge.view import detail_text, elapsed, phase, tone, transfer_label
 from tests.test_rc4_identity import BODY, document
 
 
@@ -67,7 +67,7 @@ class ReceiptTest(unittest.TestCase):
         (folder / "main.pdf").write_bytes(self.pdf)
         (folder / self.csv_name).write_bytes(self.csv)
         write_json(folder / "metadata.json", self.row)
-        collector = patch("link_core.Collector")
+        collector = patch("bridge.core.Collector")
         self.addCleanup(collector.stop)
         self.fetch = collector.start().return_value.run
         self.fetch.return_value = [self.row]
@@ -220,7 +220,7 @@ class ReceiptTest(unittest.TestCase):
         self.assertEqual((self.client.library / result["dest"] / "main.pdf").read_bytes(), self.pdf)
 
     def test_bad_optional_record_keeps_valid_files(self):
-        with patch("link_core.make_details", side_effect=ValueError("bad details")):
+        with patch("bridge.core.make_details", side_effect=ValueError("bad details")):
             self.campus.resend(self.jid)
         self.client.tick()
         self.campus.tick()

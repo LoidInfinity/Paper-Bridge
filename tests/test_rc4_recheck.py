@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import paperbridge as pb
-from link_payload import export_result
+from acquisition import collector as pb
+from bridge.payload import export_result
 
 DOI = "10.1234/example"
 TITLE = "An example article"

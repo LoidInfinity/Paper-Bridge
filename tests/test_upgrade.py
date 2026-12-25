@@ -6,10 +6,9 @@ from email.utils import formatdate
 from pathlib import Path
 from unittest.mock import patch
 
-import attachments as at
-import pacing
-import paperbridge as pb
-import sources
+from acquisition import attachments as at
+from acquisition import collector as pb
+from acquisition import pacing, sources
 
 
 def zdata(names):
@@ -69,8 +68,8 @@ class Upgrade(unittest.TestCase):
             t[0] += sec
 
         with (
-            patch("pacing.time.time", side_effect=lambda: t[0]),
-            patch("pacing.time.sleep", side_effect=tick),
+            patch("acquisition.pacing.time.time", side_effect=lambda: t[0]),
+            patch("acquisition.pacing.time.sleep", side_effect=tick),
         ):
             g.enter("a", lambda: False)
             g.enter("b", lambda: False)
@@ -141,7 +140,7 @@ class Upgrade(unittest.TestCase):
         import time
         from unittest.mock import Mock
 
-        from desktop import Desk
+        from ui.desktop import Desk
 
         app = Mock()
         app.item_id = Desk.item_id

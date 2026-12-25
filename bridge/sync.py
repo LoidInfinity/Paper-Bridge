@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from link_wire import broken_link, safe_sub
-from paperbridge import save
+from acquisition.collector import save
+from bridge.wire import broken_link, safe_sub
 
 BIN_SHA = "e844a794eb7698dd2b9e315117cb3bdf90f79bdd8126badb77d6dd0e1a047ce8"
 DEVICE = re.compile(r"[A-Z2-7]{7}(?:-[A-Z2-7]{7}){7}")
@@ -28,7 +28,7 @@ def binary():
         root = Path(sys._MEIPASS).resolve()
         tool = root / "sync" / "syncthing.exe"
     else:
-        root = Path(__file__).resolve().parent
+        root = Path(__file__).resolve().parents[1]
         tool = root / "vendor" / "syncthing-windows-amd64-v2.2.0" / "syncthing.exe"
         if not tool.exists():
             tool = root.parent / "sync" / "syncthing.exe"
@@ -205,7 +205,7 @@ class Service:
             conn.close()
 
     def start(self):
-        from link_core import lock_worker
+        from bridge.core import lock_worker
 
         profile = self.home / "sync-v1"
         identity(self.home)
@@ -274,7 +274,7 @@ class Service:
             if folder.get("pullErrors"):
                 return status + " · 同步异常，请检查本机磁盘与网络"
             if pending > 0:
-                from link_view import quantity
+                from bridge.view import quantity
 
                 now = time.monotonic()
                 # Keep-alive traffic alone does not constitute file progress.

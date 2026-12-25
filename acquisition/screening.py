@@ -15,8 +15,7 @@ from pathlib import Path
 import openpyxl
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
-import diagnostics
-import quarantine
+from safety import diagnostics, quarantine
 from version import VERSION
 
 FORM = re.compile(

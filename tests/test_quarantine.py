@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-import quarantine as q
-from sources import Problem
+from acquisition.sources import Problem
+from safety import quarantine as q
 
 
 def bundle(name, body=b"sample", compression=zipfile.ZIP_STORED):

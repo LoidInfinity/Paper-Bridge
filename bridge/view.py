@@ -4,9 +4,9 @@ import re
 import time
 from datetime import datetime
 
-from link_core import STAGES, describe
-from link_details import format_details
-from paper_versions import describe as edition_details
+from acquisition.paper_versions import describe as edition_details
+from bridge.core import STAGES, describe
+from bridge.details import format_details
 from version import VERSION
 
 

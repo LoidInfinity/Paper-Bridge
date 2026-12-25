@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import attachments
-import browser_fallback as bf
-import paperbridge as pb
-import sources as src
+from acquisition import attachments
+from acquisition import browser_fallback as bf
+from acquisition import collector as pb
+from acquisition import sources as src
 
 DOI = "10.1007/s10994-006-6226-1"
 

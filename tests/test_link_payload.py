@@ -5,10 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from link_payload import check_result, export_result
-from paperbridge import sha, slug
-from screening import scan
-from sources import LIMIT
+from acquisition.collector import sha, slug
+from acquisition.screening import scan
+from acquisition.sources import LIMIT
+from bridge.payload import check_result, export_result
 
 DOI = "10.1038/s43018-023-00671-3"
 TARGET = "https://www.nature.com/articles/s43018-023-00671-3#MOESM33"

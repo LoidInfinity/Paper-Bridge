@@ -20,7 +20,7 @@ from urllib.parse import (
 import requests
 from bs4 import BeautifulSoup
 
-from pacing import COOLDOWNS, Gate
+from acquisition.pacing import COOLDOWNS, Gate
 from version import VERSION
 
 DOI = re.compile(r'10\.\d{4,9}/[^\s"<>?#]+', re.I)

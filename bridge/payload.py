@@ -7,11 +7,11 @@ import stat
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from attachments import CAP, KNOWN, MAX_FILES
-from inbound import InboundError, validate_text
-from link_wire import canonical
-from paperbridge import STATUS, slug
-from sources import LIMIT, doi_url, parse_input
+from acquisition.attachments import CAP, KNOWN, MAX_FILES
+from acquisition.collector import STATUS, slug
+from acquisition.sources import LIMIT, doi_url, parse_input
+from bridge.wire import canonical
+from safety.inbound import InboundError, validate_text
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 SUPPLEMENT = re.compile(r"(?:DATA|SI)-([0-9a-f]{12})\.([a-z0-9]{2,6})")

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from link_connections import ConnectionStore, connection_limit_reached
+from bridge.connections import ConnectionStore, connection_limit_reached
 
 
 class ConnectionStoreTests(unittest.TestCase):

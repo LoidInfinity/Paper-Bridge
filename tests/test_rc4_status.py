@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from desktop import local_status, task_details
-from link_core import Bridge, describe
-from link_details import make_details
-from link_view import detail_text, file_count, phase, summary_text, tone, transfer_label
-from paperbridge import slug, write_json
+from acquisition.collector import slug, write_json
+from bridge.core import Bridge, describe
+from bridge.details import make_details
+from bridge.view import detail_text, file_count, phase, summary_text, tone, transfer_label
+from ui.desktop import local_status, task_details
 
 DOI = "10.1234/review"
 IDENTITY = "首页未匹配 DOI 或完整题名"
@@ -57,7 +57,7 @@ class ReviewStatusTest(unittest.TestCase):
             )
             write_json(folder / "metadata.json", recording)
             (jid,) = client.submit([DOI])
-            with patch("link_core.Collector.run", return_value=[recording]):
+            with patch("bridge.core.Collector.run", return_value=[recording]):
                 campus.tick()
             for rev in (1, 2):
                 if rev == 2:

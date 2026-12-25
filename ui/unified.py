@@ -7,16 +7,17 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from handoff import bridge_inputs, campus_url, overlap, received_tables
-from link_cli import app_folder
-from link_connections import MAX_ACTIVE, ConnectionStore, connection_limit_reached
-from link_core import folder_of
-from link_desktop import SignalBars, Window, selftest
-from link_wire import broken_link
-from log_panel import LogPanel
-from paperbridge import LIB, STATUS, record, write_json
-from sources import parse_input
-from update_ui import UpdatePanel
+from acquisition.collector import LIB, STATUS, write_json
+from acquisition.collector import record as read_record
+from acquisition.sources import parse_input
+from bridge.cli import app_folder
+from bridge.connections import MAX_ACTIVE, ConnectionStore, connection_limit_reached
+from bridge.core import folder_of
+from bridge.wire import broken_link
+from ui.handoff import bridge_inputs, campus_url, overlap, received_tables
+from ui.link_desktop import SignalBars, Window, selftest
+from ui.log_panel import LogPanel
+from ui.update_ui import UpdatePanel
 from version import VERSION
 
 NAVY = "#152E40"
@@ -58,7 +59,7 @@ class Workspace:
         self.closing = False
         self.page = ""
         self.profile = self.home / "workspace.json"
-        self.saved = record(self.profile) if not broken_link(self.profile) else {}
+        self.saved = read_record(self.profile) if not broken_link(self.profile) else {}
         if not isinstance(self.saved, dict):
             self.saved = {}
         self.default_library = library
@@ -307,7 +308,7 @@ class Workspace:
         source_label = source_record.label if source_record is not None else "当前连接"
         ttk.Label(
             body,
-            text=f"把这条论文提交到另一个已运行的校内端，原任务不会取消。",
+            text="把这条论文提交到另一个已运行的校内端，原任务不会取消。",
             font=("Microsoft YaHei UI", 10, "bold"),
         ).pack(anchor="w")
         ttk.Label(body, text=item, foreground="#526878", wraplength=520).pack(
@@ -914,7 +915,7 @@ class Workspace:
                 or path.resolve().parent != base
             ):
                 raise ValueError("校内存档路径无效。")
-            saved = record(path / "metadata.json")
+            saved = read_record(path / "metadata.json")
             if (
                 not isinstance(saved, dict)
                 or saved.get("folder") != folder

@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sources import (
+from acquisition.sources import (
     LIMIT,
     Problem,
     article_info,

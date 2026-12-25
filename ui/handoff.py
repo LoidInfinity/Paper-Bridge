@@ -6,11 +6,11 @@ import stat
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from link_core import folder_of
-from link_payload import _verify, check_result
-from link_wire import ID, MAX_JSON, broken_link, canonical, read_limited
-from paperbridge import STATUS
-from sources import Problem, doi_url, parse_input
+from acquisition.collector import STATUS
+from acquisition.sources import Problem, doi_url, parse_input
+from bridge.core import folder_of
+from bridge.payload import _verify, check_result
+from bridge.wire import ID, MAX_JSON, broken_link, canonical, read_limited
 
 
 def overlap(a: Path, b: Path) -> bool:

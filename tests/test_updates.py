@@ -9,7 +9,7 @@ from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
-import updates as u
+from updater import updates as u
 
 APP = "PaperBridge"
 LINK = "PaperBridge-Link"
@@ -127,7 +127,7 @@ class DownloadTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        self.conn = self.enterContext(patch("updates.http.client.HTTPSConnection"))
+        self.conn = self.enterContext(patch("updater.updates.http.client.HTTPSConnection"))
         self.reply = self.conn.return_value.getresponse
         self.latest = u.select_release([release()], APP, "beta", "1.1.0")
         self.sidecar = checksum(self.latest.filename)

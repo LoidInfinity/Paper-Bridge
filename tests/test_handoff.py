@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from handoff import bridge_inputs, overlap, received_tables
-from link_core import folder_of
-from paperbridge import sha, write_json
-from sources import doi_url
+from acquisition.collector import sha, write_json
+from acquisition.sources import doi_url
+from bridge.core import folder_of
+from ui.handoff import bridge_inputs, overlap, received_tables
 
 DOI = "10.1038/s43018-023-00671-3"
 ARTICLE = "https://www.nature.com/articles/s43018-023-00671-3"

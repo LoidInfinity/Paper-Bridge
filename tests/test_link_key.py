@@ -6,8 +6,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-import link_key
-from link_key import decode_code, new_code, protect, unprotect
+from bridge import key as link_key
+from bridge.key import decode_code, new_code, protect, unprotect
 
 
 class PairingCodeTests(unittest.TestCase):

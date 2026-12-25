@@ -13,8 +13,8 @@ try {
         '--noconfirm', '--noupx', '--log-level', 'WARN',
         '--collect-all', 'pypdfium2_raw', '--collect-all', 'pypdfium2',
         '--copy-metadata', 'pypdfium2', '--copy-metadata', 'cryptography',
-        '--hidden-import', '_cffi_backend', '--hidden-import', 'link_cli',
-        '--hidden-import', 'link_desktop', '--hidden-import', 'screening',
+        '--hidden-import', '_cffi_backend', '--hidden-import', 'bridge.cli',
+        '--hidden-import', 'ui.link_desktop', '--hidden-import', 'acquisition.screening',
         '--add-data', (Join-Path $Root 'vendor/syncthing-windows-amd64-v2.2.0/syncthing.exe:sync')
     )
     foreach ($module in @('numpy','PIL','lxml','matplotlib','scipy','pandas','IPython','pytest','cv2','chardet','OpenSSL')) {

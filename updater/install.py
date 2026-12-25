@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from zipfile import ZipFile
 
-from updates import UpdateError, version_key
+from updater.updates import UpdateError, version_key
 from version import VERSION
 
 PRODUCTS = {"PaperBridge": "START_HERE.txt", "PaperBridge-Link": "LINK_GUIDE.txt"}

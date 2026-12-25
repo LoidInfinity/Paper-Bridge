@@ -13,8 +13,8 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from update_install import cleanup, launch_helper, log, state_dir
-from updates import (
+from updater.install import cleanup, launch_helper, log, state_dir
+from updater.updates import (
     CHANNEL_LABELS,
     RELEASES_URL,
     UpdateCancelled,

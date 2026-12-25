@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from inbound import _MESSAGES
+from safety.inbound import _MESSAGES
 from version import VERSION
 
 MAX_BYTES = 256 * 1024

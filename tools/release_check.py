@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from update_install import _unpack
-from updates import version_key
+from updater.install import _unpack
+from updater.updates import version_key
 from version import VERSION
 
 

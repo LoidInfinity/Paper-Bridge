@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from link_details import format_details, make_details, validate_details
+from bridge.details import format_details, make_details, validate_details
 
 DOI = "10.1038/example"
 ARTICLE = "https://www.nature.com/articles/example"

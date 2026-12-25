@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from zipfile import ZipFile, ZipInfo
 
-import update_install as installer
+from updater import install as installer
 
 APP = "PaperBridge"
 LINK = "PaperBridge-Link"
@@ -149,7 +149,7 @@ class PortableUpdateTest(unittest.TestCase):
                 raise OSError("simulated file in use")
             replace(source, target)
 
-        with patch("update_install.os.replace", side_effect=interrupted):
+        with patch("updater.install.os.replace", side_effect=interrupted):
             self.rejected(package(extras={"source/new.py": b"new module"}))
         self.assertEqual(attempts, [NEW.encode()])
 
@@ -223,11 +223,11 @@ class PortableUpdateTest(unittest.TestCase):
         exe = self.root / "PaperBridge.exe"
         with (
             patch.dict(os.environ, {"LOCALAPPDATA": str(self.base)}),
-            patch("update_install.sys.frozen", True, create=True),
-            patch("update_install.sys.executable", str(exe)),
-            patch("update_install._wait_for_exit") as wait,
-            patch("update_install.subprocess.Popen") as spawn,
-            patch("update_install.subprocess.run") as check,
+            patch("updater.install.sys.frozen", True, create=True),
+            patch("updater.install.sys.executable", str(exe)),
+            patch("updater.install._wait_for_exit") as wait,
+            patch("updater.install.subprocess.Popen") as spawn,
+            patch("updater.install.subprocess.run") as check,
             patch("ctypes.windll", create=True),
         ):
             for status in (1, 0):
@@ -246,7 +246,7 @@ class PortableUpdateTest(unittest.TestCase):
                     self.assertEqual(snapshot(self.root), original)
                     os.environ[installer.CHILD_ENV] = options["env"][installer.CHILD_ENV]
                     check.return_value.returncode = status
-                    with patch("update_install.sys.executable", str(helper)):
+                    with patch("updater.install.sys.executable", str(helper)):
                         self.assertEqual(installer.run_helper(APP), status)
                     wait.assert_called_with(os.getpid())
                     self.assertEqual(check.call_args.args[0], [str(exe), "--self-test"])

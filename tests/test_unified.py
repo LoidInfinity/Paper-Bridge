@@ -9,13 +9,13 @@ from pathlib import Path
 from tkinter import ttk
 from unittest.mock import patch
 
-from desktop import Desk
-from link_key import new_code
-from link_core import folder_of
-from paperbridge import Collector, record, sha, write_json
-from sources import doi_url
+from acquisition.collector import Collector, record, sha, write_json
+from acquisition.sources import doi_url
+from bridge.core import folder_of
+from bridge.key import new_code
 from tools.release_check import check_tag
-from unified import Workspace, product_name
+from ui.desktop import Desk
+from ui.unified import Workspace, product_name
 from version import VERSION
 
 
@@ -77,7 +77,7 @@ class IntegratedApp(unittest.TestCase):
             patch.object(self.local, "current", return_value=None),
             patch.object(self.local, "writable", return_value=True),
             patch(
-                "browser_fallback.open_verification_browser", return_value=True
+                "acquisition.browser_fallback.open_verification_browser", return_value=True
             ) as opened,
         ):
             self.local.verify()
@@ -130,7 +130,7 @@ class IntegratedApp(unittest.TestCase):
         for window in running:
             window.worker = object()
         config = {"role": "client", "library": str(self.base / "other")}
-        with patch("unified.messagebox.showinfo") as info:
+        with patch("ui.unified.messagebox.showinfo") as info:
             self.assertFalse(self.app.allow_bridge(config, window=target))
         info.assert_called_once()
         running[0].worker = None
@@ -191,7 +191,7 @@ class IntegratedApp(unittest.TestCase):
         self.local.summary()
         self.local.transfer.invoke()
         self.assertEqual(self.bridge.input.get("1.0", "end-1c"), "10.1234/test")
-        with patch("unified.messagebox.showwarning") as warn:
+        with patch("ui.unified.messagebox.showwarning") as warn:
             self.app.stage(["10.1234/new", "bad title"])
             warn.assert_called_once()
         self.assertEqual(self.bridge.input.get("1.0", "end-1c"), "10.1234/test")
@@ -216,7 +216,7 @@ class IntegratedApp(unittest.TestCase):
         b.path.set(str(self.local.root / "subfolder"))
         b.worker = object()
         self.assertTrue(self.app.busy())
-        with patch("unified.messagebox.showinfo"), patch("unified.messagebox.showwarning"):
+        with patch("ui.unified.messagebox.showinfo"), patch("ui.unified.messagebox.showwarning"):
             self.assertFalse(self.local.writable())
             b.path.set(str(self.base / "received"))
             self.assertTrue(self.local.writable())
@@ -262,7 +262,7 @@ class IntegratedApp(unittest.TestCase):
         self.app.handle_campus()
         self.assertEqual(self.app.page, "bridge")
         b.worker = None
-        with patch("desktop.Collector") as collector:
+        with patch("ui.desktop.Collector") as collector:
             self.app.handle_campus()
             collector.assert_not_called()
         self.assertEqual(self.app.page, "local")
@@ -307,8 +307,8 @@ class IntegratedApp(unittest.TestCase):
         self.app.show("bridge")
         before = (receipt / "metadata.json").read_bytes()
         with (
-            patch("desktop.messagebox.askyesno", return_value=False),
-            patch("desktop.messagebox.showerror") as err,
+            patch("ui.desktop.messagebox.askyesno", return_value=False),
+            patch("ui.desktop.messagebox.showerror") as err,
         ):
             b.screen_received.invoke()
             until = time.monotonic() + 8

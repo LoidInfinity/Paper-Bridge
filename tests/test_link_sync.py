@@ -9,8 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from link_core import Bridge, folder_of
-from link_sync import (
+from acquisition.collector import save, sha
+from bridge.core import Bridge, folder_of
+from bridge.sync import (
     Service,
     binary,
     configure_xml,
@@ -19,7 +20,6 @@ from link_sync import (
     loopback_port,
     signal_quality,
 )
-from paperbridge import save, sha
 
 
 class PairTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class PairTests(unittest.TestCase):
                 patch.object(sys, "frozen", True, create=True),
                 patch.object(sys, "_MEIPASS", str(bundled.parent.parent), create=True),
                 patch.object(sys, "executable", str(root / "PaperBridge-Link.exe")),
-                patch("link_sync.BIN_SHA", sha(data)),
+                patch("bridge.sync.BIN_SHA", sha(data)),
             ):
                 self.assertEqual(binary(), bundled)
                 bundled.write_bytes(b"corrupt")
@@ -111,7 +111,7 @@ class PairTests(unittest.TestCase):
             try:
                 s1.start()
                 s2.start()
-                with patch("link_core.Collector.run", return_value=[row]) as run:
+                with patch("bridge.core.Collector.run", return_value=[row]) as run:
                     until = time.time() + 75
                     while time.time() < until:
                         campus.tick()

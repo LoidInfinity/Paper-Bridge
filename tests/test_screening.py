@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import screening as s
-from paperbridge import HOME, Collector
+from acquisition import screening as s
+from acquisition.collector import HOME, Collector
 
 
 class ReviewTest(unittest.TestCase):

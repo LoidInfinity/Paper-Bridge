@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import paperbridge as pb
-import sources as src
+from acquisition import collector as pb
+from acquisition import sources as src
 
 LIVE = pb.HOME / "checks" / "verified"
 SPRINGER = "10.1007/s10994-006-6226-1"

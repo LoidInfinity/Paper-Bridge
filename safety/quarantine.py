@@ -19,7 +19,7 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sources import LIMIT, Problem
+from acquisition.sources import LIMIT, Problem
 
 REASONS = {
     "metadata": "题录含可疑内容",

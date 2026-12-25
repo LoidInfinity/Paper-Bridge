@@ -8,9 +8,9 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from link_core import Bridge, job_of, lock_worker
-from link_wire import MAX_AGE, canonical
-from paperbridge import record, sha, slug, write_json
+from acquisition.collector import record, sha, slug, write_json
+from bridge.core import Bridge, job_of, lock_worker
+from bridge.wire import MAX_AGE, canonical
 from tests.test_rc4_identity import BODY, document
 
 DOI = "10.1234/bridge-demo"
@@ -30,7 +30,7 @@ class BridgeTest(unittest.TestCase):
         self.logs = []
         self.client = self.endpoint("client")
         self.campus = self.endpoint("campus", share=True)
-        collector = patch("link_core.Collector")
+        collector = patch("bridge.core.Collector")
         self.collector = collector.start()
         self.addCleanup(collector.stop)
         self.run_job = self.collector.return_value.run
@@ -103,7 +103,7 @@ class BridgeTest(unittest.TestCase):
         part.rename(pending)
         self.client.tick()
         self.assertEqual(self.client_record(jid)["stage"], "waiting")
-        with patch("link_core.time.time", return_value=time.time() + MAX_AGE + 10):
+        with patch("bridge.core.time.time", return_value=time.time() + MAX_AGE + 10):
             self.client.tick()
             self.assertEqual(self.client_record(jid)["stage"], "expired")
             pending.rename(part)

@@ -9,9 +9,9 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-import quarantine
-from inbound import InboundError, validate_text
-from sources import DATA_LABEL, LIMIT, Problem, article_info, clean_url
+from acquisition.sources import DATA_LABEL, LIMIT, Problem, article_info, clean_url
+from safety import quarantine
+from safety.inbound import InboundError, validate_text
 
 TABLES = {
     "xlsx",

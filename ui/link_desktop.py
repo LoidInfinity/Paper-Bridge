@@ -10,12 +10,12 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import diagnostics
-from link_cli import configure, connect, settings
-from link_core import folder_of
-from link_key import new_code
-from link_sync import Service, exchange_for, identity
-from link_view import (
+from acquisition.collector import save, sha
+from bridge.cli import configure, connect, settings
+from bridge.core import folder_of
+from bridge.key import new_code
+from bridge.sync import Service, exchange_for, identity
+from bridge.view import (
     detail_text,
     duration,
     elapsed,
@@ -25,8 +25,8 @@ from link_view import (
     tone,
     transfer_label,
 )
-from link_wire import broken_link
-from paperbridge import save, sha
+from bridge.wire import broken_link
+from safety import diagnostics
 from version import VERSION
 
 NAVY = "#173448"
@@ -957,7 +957,7 @@ def selftest(w):
             ],
         )
         client.submit([item])
-        with patch("link_core.Collector.run", return_value=[row]):
+        with patch("bridge.core.Collector.run", return_value=[row]):
             roundtrip()
         received = next(j for j in client.rows() if j["item"] == item)
         if (client.library / received["dest"] / name).read_bytes() != buf or len(
@@ -990,6 +990,6 @@ if __name__ == "__main__":
         finally:
             window.destroy()
     else:
-        from desktop import main
+        from ui.desktop import main
 
         main(initial="bridge")

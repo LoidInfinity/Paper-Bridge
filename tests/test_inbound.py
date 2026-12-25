@@ -7,10 +7,10 @@ import time
 import unittest
 from pathlib import Path
 
-from inbound import InboundError, validate_text
-from link_payload import check_result, export_result
-from link_wire import Mailbox, canonical, validate_job
-from sources import doi_url
+from acquisition.sources import doi_url
+from bridge.payload import check_result, export_result
+from bridge.wire import Mailbox, canonical, validate_job
+from safety.inbound import InboundError, validate_text
 
 DOI = "10.1234/test"
 JOB = "a" * 32

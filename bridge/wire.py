@@ -9,9 +9,9 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from inbound import InboundError, validate_text
-from paperbridge import save, sha
-from quarantine import REASONS
+from acquisition.collector import save, sha
+from safety.inbound import InboundError, validate_text
+from safety.quarantine import REASONS
 
 DOI_RE = re.compile(r"10\.[0-9]{4,9}/[-._;()/:a-z0-9]+")
 NATURE_RE = re.compile(

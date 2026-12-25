@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import diagnostics
-from desktop import Desk
-from handoff import campus_preview, campus_url
-from link_core import Bridge
-from unified import Workspace
+from bridge.core import Bridge
+from safety import diagnostics
+from ui.desktop import Desk
+from ui.handoff import campus_preview, campus_url
+from ui.unified import Workspace
 
 DOI = "10.1234/local.mirror"
 TARGET = "https://www.nature.com/articles/test-sample#MOESM33"
@@ -142,7 +142,7 @@ class CampusMirror(unittest.TestCase):
         self.assertEqual(panel.text.cget("state"), "disabled")
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*.jsonl")})
 
-    @patch("unified.webbrowser.open", return_value=True)
+    @patch("ui.unified.webbrowser.open", return_value=True)
     def test_real_pair_claim_before_collection_then_restart(self, browser):
         exchange = self.root / "exchange"
         exchange.mkdir()
@@ -170,7 +170,7 @@ class CampusMirror(unittest.TestCase):
             browser.assert_not_called()
             return [{"doi": DOI, "title": "Campus example", "state": "manual"}]
 
-        with patch("link_core.Collector.run", side_effect=collect) as run:
+        with patch("bridge.core.Collector.run", side_effect=collect) as run:
             campus.tick()
             self.drain()
             self.assertEqual(self.local.campus_table.set(jid, "title"), "Campus example")
@@ -189,7 +189,7 @@ class CampusMirror(unittest.TestCase):
         self.assertFalse(self.local.root.exists())
         self.assertTrue(self.bridge.tasks.empty())
 
-    @patch("unified.webbrowser.open", return_value=True)
+    @patch("ui.unified.webbrowser.open", return_value=True)
     def test_live_url_ignores_paths_and_rechecks_selected_record(self, browser):
         row = job(item=TARGET, article="https://example.invalid/private")
         self.bridge.worker = object()
@@ -205,7 +205,7 @@ class CampusMirror(unittest.TestCase):
         browser.assert_called_once()
         self.bridge.worker = None
 
-    @patch("unified.webbrowser.open", return_value=False)
+    @patch("ui.unified.webbrowser.open", return_value=False)
     def test_failed_browser_launch_is_not_a_success_or_permanent_block(self, browser):
         self.bridge.populate([job()])
         self.bridge.article_button.invoke()
@@ -216,7 +216,7 @@ class CampusMirror(unittest.TestCase):
         self.assertEqual(browser.call_count, 2)
         self.assertIn("https://doi.org/" + DOI, self.local.opened)
 
-    @patch("unified.webbrowser.open", return_value=True)
+    @patch("ui.unified.webbrowser.open", return_value=True)
     def test_burst_of_100_does_not_mutate_existing_local_work(self, browser):
         self.app.show("bridge")
         self.local.input.insert("1.0", "unsent edit")

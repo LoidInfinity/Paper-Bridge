@@ -2,8 +2,8 @@
 
 import unittest
 
-from paperbridge import Problem, inspect_pdf
-from sources import article_info
+from acquisition.collector import Problem, inspect_pdf
+from acquisition.sources import article_info
 
 
 def document(lines, end, embedded=""):

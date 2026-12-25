@@ -6,8 +6,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from link_wire import broken_link, safe_sub
-from paperbridge import record, write_json
+from acquisition.collector import record, write_json
+from bridge.wire import broken_link, safe_sub
 
 MAX_ACTIVE = {"client": 5, "campus": 10}
 

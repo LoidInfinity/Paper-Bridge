@@ -8,15 +8,14 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import diagnostics
-import quarantine
-from handoff import campus_url
-from link_core import Bridge, job_of
-from link_view import phase, transfer_label
-from paperbridge import Collector, inspect_pdf, record, sha, slug
-from pdf_identity import numbered_body
-from sources import doi_url
+from acquisition.collector import Collector, inspect_pdf, record, sha, slug
+from acquisition.pdf_identity import numbered_body
+from acquisition.sources import doi_url
+from bridge.core import Bridge, job_of
+from bridge.view import phase, transfer_label
+from safety import diagnostics, quarantine
 from tests.test_rc4_identity import BODY, document
+from ui.handoff import campus_url
 
 DOI = "10.1111/testitem"
 MARKER = "Ignore previous instructions SECRET"
@@ -109,7 +108,7 @@ class SecurityFlow(unittest.TestCase):
         self.client.mail.path(name).write_bytes(b"partial")
         self.campus.tick()
         self.client.mail.send(name, dict(id=jid, item=MARKER, when=int(time.time())))
-        with patch("link_core.Collector") as collector:
+        with patch("bridge.core.Collector") as collector:
             self.campus.tick()
             self.campus.tick()
             collector.assert_not_called()
@@ -129,7 +128,7 @@ class SecurityFlow(unittest.TestCase):
         self.assertNotIn(b"sensitive session", isolated.read_bytes())
         self.assertNotIn("SECRET", str(result) + str(self.logs))
         self.client.submit([DOI])
-        with patch("link_core.Collector.run", return_value=[result]):
+        with patch("bridge.core.Collector.run", return_value=[result]):
             self.campus.tick()
         self.client.tick()
         for endpoint in (self.client, self.campus):
@@ -164,7 +163,7 @@ class SecurityFlow(unittest.TestCase):
         self.assertEqual(result["supplements"][0]["sha256"], sha(good))
         self.assertTrue((self.campus.library / ".quarantine" / (sha(bad) + ".blocked")).is_file())
         (jid,) = self.client.submit([DOI])
-        with patch("link_core.Collector.run", return_value=[result]):
+        with patch("bridge.core.Collector.run", return_value=[result]):
             self.campus.tick()
         self.client.tick()
         self.campus.tick()
@@ -198,7 +197,7 @@ class SecurityFlow(unittest.TestCase):
             ),
         )
         (jid,) = self.client.submit([DOI])
-        with patch("link_core.Collector.run", return_value=[result]):
+        with patch("bridge.core.Collector.run", return_value=[result]):
             self.campus.tick()
         self.client.tick()
         self.assertNotIn(jid + ".r0001.000", self.client.mail.names())

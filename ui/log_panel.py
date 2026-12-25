@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-import diagnostics
+from safety import diagnostics
 
 
 class LogPanel:

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-import diagnostics as d
+from safety import diagnostics as d
 from version import VERSION
 
 
@@ -22,11 +22,11 @@ class Diagnostics(unittest.TestCase):
         self.log = self.folder / "events.jsonl"
 
     def test_all_known_risk_and_stage_codes_are_explicit(self):
-        from inbound import _MESSAGES
-        from link_core import STAGES
-        from link_details import _ISSUES
-        from paperbridge import STATUS
-        from quarantine import REASONS
+        from acquisition.collector import STATUS
+        from bridge.core import STAGES
+        from bridge.details import _ISSUES
+        from safety.inbound import _MESSAGES
+        from safety.quarantine import REASONS
 
         for known in (_MESSAGES, STAGES, _ISSUES, STATUS, REASONS):
             self.assertFalse(set(known) - d._CODES.keys())

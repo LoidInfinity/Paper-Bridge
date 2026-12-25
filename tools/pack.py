@@ -38,41 +38,52 @@ SHA-256
 {SYNC_EXE_HASH}  {SYNC_EXE}
 """
 SOURCES = (
-    "attachments.py",
-    "browser_fallback.py",
+    "README.md",
+    "LICENSE",
     "desktop.py",
-    "diagnostics.py",
-    "handoff.py",
-    "inbound.py",
     "link_cli.py",
-    "link_connections.py",
-    "link_core.py",
-    "link_desktop.py",
-    "link_details.py",
-    "link_key.py",
-    "link_payload.py",
-    "link_sync.py",
-    "link_view.py",
-    "link_wire.py",
-    "log_panel.py",
-    "pacing.py",
-    "paper_versions.py",
     "paperbridge.py",
-    "pdf_identity.py",
-    "quarantine.py",
-    "sources.py",
-    "screening.py",
-    "unified.py",
-    "update_install.py",
-    "update_ui.py",
-    "updates.py",
     "version.py",
+    "acquisition/__init__.py",
+    "acquisition/attachments.py",
+    "acquisition/browser_fallback.py",
+    "acquisition/collector.py",
+    "acquisition/pacing.py",
+    "acquisition/paper_versions.py",
+    "acquisition/pdf_identity.py",
+    "acquisition/screening.py",
+    "acquisition/sources.py",
+    "bridge/__init__.py",
+    "bridge/cli.py",
+    "bridge/connections.py",
+    "bridge/core.py",
+    "bridge/details.py",
+    "bridge/key.py",
+    "bridge/payload.py",
+    "bridge/sync.py",
+    "bridge/view.py",
+    "bridge/wire.py",
+    "ui/__init__.py",
+    "ui/desktop.py",
+    "ui/handoff.py",
+    "ui/link_desktop.py",
+    "ui/log_panel.py",
+    "ui/unified.py",
+    "ui/update_ui.py",
+    "safety/__init__.py",
+    "safety/diagnostics.py",
+    "safety/inbound.py",
+    "safety/quarantine.py",
+    "updater/__init__.py",
+    "updater/install.py",
+    "updater/updates.py",
     "tests/__init__.py",
     "tests/test_browser_fallback.py",
     "tests/test_campus_sync.py",
     "tests/test_diagnostics.py",
     "tests/test_handoff.py",
     "tests/test_inbound.py",
+    "tests/test_layout.py",
     "tests/test_link_connections.py",
     "tests/test_link_core.py",
     "tests/test_link_details.py",
@@ -100,6 +111,8 @@ SOURCES = (
     "tools/release_check.py",
     "docs/START_HERE.txt",
     "docs/LINK_GUIDE.txt",
+    "docs/AGENT_GUIDE.md",
+    "docs/DEVELOPMENT.md",
     "samples/sample.txt",
     "samples/offline-demo.csv",
     "requirements.txt",
@@ -216,21 +229,25 @@ def build_archive(name, extras):
     exe = BASE / "release" / "PaperBridge.exe"
     entry = name + ".exe"
     dest = BASE / f"{name}-{VERSION}-Windows-x64.zip"
-    shared = ("LICENSE", "README.md")
     docs = {
+        "LICENSE": "LICENSE",
+        "README.md": "README.md",
         "START_HERE.txt": "docs/START_HERE.txt",
         "sample.txt": "samples/sample.txt",
         "offline-demo.csv": "samples/offline-demo.csv",
     }
     files = {entry: exe}
     files.update({doc: BASE / path for doc, path in docs.items()})
-    files.update({doc: BASE / doc for doc in shared})
-    files.update({"source/" + f: BASE / f for f in SOURCES + shared})
+    files.update({"source/" + f: BASE / f for f in SOURCES})
     for p in files.values():
         if p.is_symlink() or not p.is_file() or p.resolve() != p:
             raise ValueError(f"Missing or redirected build input: {p.name}")
     binary_hash = hashlib.sha256(exe.read_bytes()).hexdigest()
     extra_files = dict(extras)
+    # The outer README sits one level above the complete source tree.
+    extra_files["README.md"] = files.pop("README.md").read_bytes().replace(
+        b"](docs/", b"](source/docs/"
+    )
     extra_files["self-test.cmd"] = self_test(name)
     extra_files["SHA256.txt"] = f"{binary_hash}  {entry}\n".encode("ascii")
 

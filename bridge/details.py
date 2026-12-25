@@ -7,7 +7,7 @@ Do not copy text, URLs, file names or response headers into this schema.
 import re
 from urllib.parse import urlsplit
 
-from paper_versions import PUBLISHERS as _PUBLISHERS
+from acquisition.paper_versions import PUBLISHERS as _PUBLISHERS
 
 _PMC = frozenset({"pmc.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com"})
 _DOMAINS = _PUBLISHERS | _PMC | {"other", "unknown"}

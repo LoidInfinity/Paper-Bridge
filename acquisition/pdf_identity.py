@@ -5,7 +5,7 @@ import re
 
 import pypdfium2 as pdfium
 
-from sources import LEAD_LENGTH, norm
+from acquisition.sources import LEAD_LENGTH, norm
 
 
 def _ordered_text(textpage):

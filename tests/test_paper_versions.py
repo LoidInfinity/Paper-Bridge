@@ -6,15 +6,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import paper_versions as versions
-import paperbridge as pb
-from desktop import task_details
-from inbound import InboundError
-from link_cli import public_rows
-from link_core import Bridge
-from link_payload import export_result
-from link_view import detail_text
+from acquisition import collector as pb
+from acquisition import paper_versions as versions
+from bridge.cli import public_rows
+from bridge.core import Bridge
+from bridge.payload import export_result
+from bridge.view import detail_text
+from safety.inbound import InboundError
 from tests.test_rc4_identity import BODY, document
+from ui.desktop import task_details
 
 DOI = "10.1038/test-edition"
 URL = "https://www.nature.com/articles/test-edition"
@@ -184,7 +184,7 @@ class ArchiveTest(unittest.TestCase):
     def test_priority_and_author(self):
         html = f'<meta name="citation_doi" content="{DOI}"><meta name="citation_author" content="Smith, Robin"><meta name="citation_pdf_url" content="{REPO}">'
         self.job.web.get.side_effect = [(html.encode(), URL), (VOR, URL + ".pdf")]
-        with patch("paperbridge.open_locations") as oa:
+        with patch("acquisition.collector.open_locations") as oa:
             row = self.job.one(DOI)
         oa.assert_not_called()
         self.assertEqual(self.job.web.get.call_args_list[1].args[0], URL + ".pdf")
@@ -194,9 +194,9 @@ class ArchiveTest(unittest.TestCase):
         self.job.oa = self.job.browser = True
         self.job.web.get.side_effect = pb.Problem("challenge", "challenge")
         with (
-            patch("paperbridge.open_locations") as oa,
+            patch("acquisition.collector.open_locations") as oa,
             patch(
-                "browser_fallback.fetch", return_value=dict(ok=True, pdf=VOR, source=URL + ".pdf")
+                "acquisition.browser_fallback.fetch", return_value=dict(ok=True, pdf=VOR, source=URL + ".pdf")
             ),
         ):
             row = self.job.one(DOI)
@@ -212,7 +212,7 @@ class ArchiveTest(unittest.TestCase):
         ]
         with (
             patch(
-                "paperbridge.open_locations",
+                "acquisition.collector.open_locations",
                 return_value=(
                     "",
                     {
@@ -222,7 +222,7 @@ class ArchiveTest(unittest.TestCase):
                     "PMC123",
                 ),
             ),
-            patch("paperbridge.pmc_files") as pmc,
+            patch("acquisition.collector.pmc_files") as pmc,
         ):
             row = self.job.one(DOI)
         pmc.assert_not_called()
@@ -253,7 +253,7 @@ class ArchiveTest(unittest.TestCase):
             "client", exchange, self.base / "client", self.base / "receive", key, log=lambda _: None
         )
         (jid,) = client.submit([DOI])
-        with patch("link_core.Collector.run", return_value=[row]):
+        with patch("bridge.core.Collector.run", return_value=[row]):
             campus.tick()
         packet = campus.mail.receive(jid + ".r0001")
         self.assertNotIn("publication", str(packet))
