@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from acquisition.collector import HOME, sha, slug
+from acquisition.sources import parse_input
 from bridge.cli import configure
 from bridge.core import Bridge
 from bridge.key import decode_code, new_code
@@ -71,10 +72,17 @@ class EntryPoints(unittest.TestCase):
                     self.assertIn(resolved.relative_to(ROOT).as_posix(), SOURCES)
                 if anchor:
                     self.assertIn(f'id="{anchor}"', resolved.read_text("utf-8"))
-        examples = re.findall(r"```text\n(.*?)\n```", (ROOT / "README.md").read_text("utf-8"))
-        self.assertEqual(len(examples), 2)
+        readme = (ROOT / "README.md").read_text("utf-8")
+        (sample,) = re.findall(r"```text\n(.*?)\n```", readme, re.DOTALL)
+        examples = sample.splitlines()
+        self.assertGreaterEqual(len(set(examples)), 2)
         for example in examples:
+            self.assertEqual(parse_input(example)[0], example)
             self.assertEqual(canonical(example), example)
+        guide = (ROOT / "docs/AGENT_GUIDE.md").read_text("utf-8")
+        for anchor in ("desktop", "bridge"):
+            self.assertIn(f"/blob/main/docs/AGENT_GUIDE.md#{anchor}", readme)
+            self.assertIn(f'id="{anchor}"', guide)
 
     @unittest.skipUnless(os.name == "nt", "Temporary Windows current-user profile")
     def test_default_client_receipt_vs_actual_pdf(self):
