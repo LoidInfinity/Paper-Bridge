@@ -128,3 +128,13 @@ class Identity(unittest.TestCase):
                 inspect_pdf(bad, DOI, title, 2)
         with self.assertRaisesRegex(Problem, "末页"):
             inspect_pdf(document(lines, [(30, 700, "5")], title), DOI, title, 2)
+
+    def test_title_on_second_page_after_ocr_cover(self):
+        title = "Scanning a cover with an OCR error"
+        lines = [
+            (30, 720, "Scanning a cover with an OCR eror"),
+            (30, 700, "Master thesis cover"),
+        ]
+        end = [(30, 700, title), (30, 680, BODY)]
+        info = inspect_pdf(document(lines, end), "", title, 0)
+        self.assertIn("题名", info["verified"])

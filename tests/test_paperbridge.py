@@ -31,6 +31,24 @@ class Discovery(unittest.TestCase):
             src.parse_input("https://www.nature.com/articles/s41467-018-07625-9")[0], NATURE
         )
 
+    def test_cnki_resolution_links(self):
+        doi = "10.27241/d.cnki.gnjgu.2022.001132"
+        landing = "https://www.chndoi.org/Resolution/Handler?doi=" + doi
+        domestic = "https://link.cnki.net/doi/" + doi
+        overseas = "https://link.oversea.cnki.net/doi/" + doi
+        both = (
+            f'<a href="{overseas}">境外</a><a href="{domestic}">境内</a>'
+        ).encode()
+        self.assertEqual(src.cnki_resolution_target(both, landing, doi), domestic)
+        self.assertEqual(
+            src.cnki_resolution_target(f'<a href="{overseas}">境外</a>'.encode(), landing, ""),
+            overseas,
+        )
+        self.assertEqual(src.cnki_resolution_target(both, landing, "10.9999/other"), "")
+        self.assertEqual(src.cnki_resolution_target(both, "https://example.org/", doi), "")
+        self.assertTrue(src.is_cnki("https://kns.cnki.net/kcms2/article/abstract?v=x"))
+        self.assertEqual(src.cnki_doi_url(doi), domestic)
+
     def test_pdf_tags(self):
         html = b"""<meta name=citation_title content="A useful paper">
           <meta name=citation_doi content="10.1007/abc">
@@ -125,6 +143,45 @@ class Discovery(unittest.TestCase):
             rows = job.run(["10.invalid", SPRINGER, SPRINGER, "# hello", NATURE])
             self.assertEqual([r["state"] for r in rows], ["input", "manual", "manual"])
             self.assertFalse(list(Path(root).rglob("*.pdf")))
+
+    def test_collector_follows_cnki_resolution(self):
+        doi = "10.27241/d.cnki.gnjgu.2022.001132"
+        landing = "https://www.chndoi.org/Resolution/Handler?doi=" + doi
+        article = "https://kns.cnki.net/kcms2/article/abstract?v=test-token"
+        chooser = (
+            f'<a href="https://link.cnki.net/doi/{doi}">境内</a>'
+        ).encode()
+        with tempfile.TemporaryDirectory() as root:
+            job = pb.Collector(root, si=False, oa=False, browser=True, log=lambda _: None)
+            job.web.get = Mock(
+                side_effect=[
+                    (chooser, landing),
+                    (b"<html><body>CNKI</body></html>", article),
+                ]
+            )
+            seen = {}
+
+            def fake_fetch(url, folder, **kwargs):
+                seen["url"] = url
+                return {
+                    "ok": False,
+                    "reason": "测试",
+                    "screenshot": "",
+                    "report": "",
+                    "url": url,
+                    "title": "",
+                    "pdf": b"",
+                    "source": "",
+                    "info": {},
+                }
+
+            with patch.object(pb.browser_fallback, "fetch", side_effect=fake_fetch):
+                row = job.run([doi])[0]
+            self.assertEqual(seen["url"], article)
+            self.assertEqual(row["article"], "https://link.cnki.net/doi/" + doi)
+            self.assertEqual(row["state"], "missing")
+            self.assertTrue(any(e["code"] == "cnki" for e in row["events"]))
+            self.assertTrue(any(e["code"] == "browser_fail" for e in row["events"]))
 
     def test_redirect_rechecked(self):
         client = src.Web()

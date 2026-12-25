@@ -29,9 +29,12 @@ from sources import (
     Web,
     article_info,
     clean_url,
+    cnki_doi_url,
+    cnki_resolution_target,
     crossref_title,
     doi_url,
     host,
+    is_cnki,
     norm,
     open_locations,
     parse_input,
@@ -147,7 +150,16 @@ def _inspect_pdf(data, doi, title, expected, si, identity, author):
                 if i in identity_pages:
                     sample[i] = content
             front = sample[0][:6500]
-            by_title = not si and len(norm(title)) >= 10 and norm(title) in norm(front)
+            title_pages = [front]
+            if n > 1:
+                # A scanned cover can contain OCR errors while the thesis title
+                # page immediately after it still carries the exact title.
+                title_pages.append(sample[1][:6500])
+            by_title = (
+                not si
+                and len(norm(title)) >= 10
+                and any(norm(title) in norm(part) for part in title_pages)
+            )
             by_layout = not si and not by_title and layout_title(doc, title)
             numbered = False
             if by_title and not sample[n - 1].strip() and 2 <= expected < n:
@@ -812,6 +824,7 @@ class Collector:
         seen = set()
         got_html = False
         browser_attachments_done = False
+        browser_target = url if is_cnki(url) else ""
 
         def want_main():
             return not focus and (
@@ -823,6 +836,18 @@ class Collector:
         try:
             note("landing", "读取文章页", url)
             data, at = self.web.get(url)
+            if is_cnki(at):
+                browser_target = at
+            if not data.startswith(b"%PDF-"):
+                link = cnki_resolution_target(data, at, r.get("doi", ""))
+                if link:
+                    note("cnki", "跟随知网多重解析地址", link)
+                    url = link
+                    r["article"] = clean_url(link)
+                    browser_target = link
+                    data, at = self.web.get(url)
+                    if is_cnki(at):
+                        browser_target = at
             if data.startswith(b"%PDF-"):
                 seen.add(clean_url(at))
                 if not r["doi"] and not r["title"]:
@@ -836,7 +861,9 @@ class Collector:
                     note("mismatch", "文章页 DOI 不一致，忽略该页面", at)
                 else:
                     got_html = bool(page["doi"] or page["title"] or page["main"] or page["si"])
-                    r["article"] = clean_url(at)
+                    r["article"] = (
+                        cnki_doi_url(r["doi"]) if r["doi"] and is_cnki(at) else clean_url(at)
+                    )
                     before = (r["title"], r.get("identity"), r.get("expected_pages", 0))
                     r["title"] = page["title"] or r["title"]
                     r["doi"] = r["doi"] or page["doi"]
@@ -914,7 +941,7 @@ class Collector:
                 or "sciencedirect" in host(r.get("article") or "")
             )
         ):
-            target = r.get("article") or url
+            target = browser_target or r.get("article") or url
 
             def browser_during(page, web, data, source):
                 nonlocal browser_attachments_done
@@ -999,7 +1026,9 @@ class Collector:
                     r["identity"] = info["identity"]
                 final = clean_url(result.get("url") or "")
                 if final:
-                    r["article"] = final
+                    r["article"] = (
+                        cnki_doi_url(r["doi"]) if r["doi"] and is_cnki(final) else final
+                    )
                 if info.get("availability"):
                     r["availability"] = info["availability"]
                 if isinstance(info.get("refs"), dict):
@@ -1012,6 +1041,8 @@ class Collector:
                         for link, label in info["other"].items()
                     ][:40]
                 source = result.get("source") or target
+                if r.get("doi") and is_cnki(final):
+                    source = r["article"] or cnki_doi_url(r["doi"])
                 note("browser", "浏览器自动化取得正文", source)
                 try:
                     try_main(result["pdf"], source, "浏览器自动化")

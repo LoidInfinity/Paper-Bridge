@@ -3,7 +3,7 @@ name: Publish Windows release
 on:
   push:
     tags: ['[0-9]*']
-  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.2.0-rc.1
+  # For a retry, select the tag, e.g. gh workflow run release.yml --ref 0.2.0-rc.2
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
       - name: Require an existing tag
         run: |
           if ($env:GITHUB_REF_TYPE -ne 'tag' -or $env:GITHUB_REF_NAME -notmatch '^[0-9]') {
-            throw 'Select a numeric version tag such as 0.2.0-rc.1.'
+            throw 'Select a numeric version tag such as 0.2.0-rc.2.'
           }
 
       # This project uses SHA-256 Git object IDs.
@@ -121,17 +121,17 @@ jobs:
           if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           notes="**Windows x64 用户只需下载 PaperBridge-$tag-Windows-x64.zip**，即可在同一个程序中使用本地文献库和双机文献桥。可用同名 .sha256 文件校验下载内容。
 
-          ### 0.2.0-rc.1 更新内容
+          ### 0.2.0-rc.2 更新内容
 
-          - **多连接管理**　新增“连接管理”页。每条连接有独立的本机同步身份、交换目录、PB1 密钥和任务队列。发起端最多同时运行 5 个校内端连接，校内端最多同时运行 10 个发起端连接；保存但未运行的密钥不计入同时连接数。
-          - **预置密钥**　校内端可在发起端不在线时先保存发起端密钥。打开对应连接填入对方设备 ID、配对码和目录后，点“保存配置”即可保存而不启动；只有本机存在对应密钥的连接才能建立。
-          - **跨校内端重试**　发起端选中未取得正文或显示订阅限制的任务后，点“向其他校内端重试”，可把同一 DOI 提交到另一个已运行的发起端连接。原任务保留，结果在目标连接中查看。
-          - **连接状态**　文献桥顶部显示当前连接选择、连接强度条和运行状态；连接管理页显示密钥、运行状态、链路质量和任务数。
-          - **移除 Link 兼容包**　本版起只发布标准包，不再生成或发布 PaperBridge-Link 兼容包。旧兼容包用户请按升级说明手动切换到标准包；本机配对资料仍从原用户配置读取。
+          - **知网（CNKI）正文获取**　自动跟随 CNKI DOI 的 chndoi.org 多重解析页进入 link.cnki.net；在专用 Edge 配置已登录知网机构或个人账号时，自动点击文章页的“PDF下载”并保存正文。当前只处理 PDF，不处理 CAJ，也不绕过登录、订阅或人机验证。
+          - **知网标题与登录状态**　从页面题名中去掉“ - 中国知网”后缀并用于核验；只把可见密码输入框视为登录弹窗，避免机构会话已生效时误判为需要登录。任务保留可重新打开的 link.cnki.net/doi/... 文章链接。
+          - **扫描封面的题名核对**　学位论文封面文字识别有少量错字时，完整题名若出现在第 2 页，也可作为题名核验依据；仍然要求完整题名，不放宽到相似标题。
 
           ### 升级方式
 
-          使用 0.1.0 及 0.1.0-rc.3 至 0.1.0-rc.7 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“公测版”并安装。升级后重新启动通道。
+          使用 0.2.0-rc.1 时，请在两台电脑上分别结束任务、停止通道，在“检查更新”中选择“公测版”并安装，升级后重新启动通道。
+
+          使用 0.1.0 及 0.1.0-rc.3 至 0.1.0-rc.7 时，旧更新器无法读取 0.2.0 起包内的嵌套源码目录。请停止通道、保留文献库，手动完整解压本包，从原 Windows 用户启动并选择原文献库。
 
           0.1.0 及更早的 PaperBridge-Link 兼容包用户：本版起不再发布兼容包，请停止旧程序，保留文献库，改用标准包中的 PaperBridge.exe。本机配对资料仍从原用户配置读取；核对文献库、收件和密钥后再启动连接。
 

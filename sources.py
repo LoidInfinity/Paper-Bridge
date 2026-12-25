@@ -6,6 +6,7 @@ import re
 import socket
 import time
 import unicodedata
+from html import unescape
 from urllib.parse import (
     parse_qsl,
     quote,
@@ -59,6 +60,7 @@ def site_key(url):
         "iop.org",
         "aip.org",
         "plos.org",
+        "cnki.net",
     ):
         if value == domain or value.endswith("." + domain):
             return domain
@@ -75,6 +77,56 @@ def clean_url(url):
 
 def doi_url(doi):
     return "https://doi.org/" + quote(doi, safe="/:()")
+
+
+def cnki_doi_url(doi):
+    """Stable CNKI article link used by the browser and the verification UI."""
+    return "https://link.cnki.net/doi/" + quote(doi, safe="/:()")
+
+
+def is_cnki(url):
+    return site_key(url) == "cnki.net"
+
+
+def cnki_resolution_target(data, at, doi=""):
+    """Follow chndoi.org's multi-address choice to the domestic CNKI link.
+
+    CNKI DOIs can resolve to a small selection page with both a mainland and an
+    overseas address.  The generic browser fallback understands article pages,
+    not this chooser, so the collector resolves it while it already has the HTML.
+    """
+    parts = urlsplit(at)
+    if not (parts.hostname or "").lower().endswith("chndoi.org"):
+        return ""
+    if parts.path.casefold().rstrip("/") != "/resolution/handler":
+        return ""
+    wanted = (doi or dict(parse_qsl(parts.query)).get("doi", "")).strip()
+    try:
+        text = (
+            data.decode("utf-8", "replace")
+            if isinstance(data, (bytes, bytearray))
+            else str(data)
+        )
+    except (TypeError, ValueError):
+        return ""
+    links = []
+    for raw in re.findall(r'https://link(?:\.oversea)?\.cnki\.net/doi/[^\s"\'<>]+', text):
+        value = unescape(raw)
+        target = urlsplit(value)
+        if target.hostname not in ("link.cnki.net", "link.oversea.cnki.net"):
+            continue
+        if not target.path.startswith("/doi/") or target.query or target.fragment:
+            continue
+        if wanted and unquote(target.path[5:]).casefold() != wanted.casefold():
+            continue
+        if value not in links:
+            links.append(value)
+    if not links:
+        return ""
+    return next(
+        (value for value in links if urlsplit(value).hostname == "link.cnki.net"),
+        links[0],
+    )
 
 
 def parse_input(item):

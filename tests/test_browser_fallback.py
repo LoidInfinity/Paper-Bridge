@@ -31,6 +31,50 @@ class BrowserStates(unittest.TestCase):
         )
         self.assertFalse(bf._interactive({"frames": ["about:blank"]}))
 
+    def test_cnki_helpers(self):
+        self.assertFalse(
+            bf._login_page({"password": False, "text": "华南理工大学 个人登录"})
+        )
+        self.assertTrue(bf._login_page({"password": True, "text": ""}))
+        self.assertEqual(bf._cnki_title("基于ADMM的分布式分类方法研究 - 中国知网"), "基于ADMM的分布式分类方法研究")
+        self.assertEqual(bf._cnki_title("A paper"), "A paper")
+
+    def test_cnki_pdf_click_downloads(self):
+        class FakeCDP:
+            def __init__(self):
+                self.download_dir = None
+
+            def evaluate(self, expression, timeout=30):
+                return {"x": 100, "y": 50, "href": "https://bar.cnki.net/bar/download/order?id=x"}
+
+            def call(self, method, params=None, timeout=60):
+                if method == "Browser.setDownloadBehavior":
+                    self.download_dir = Path(params["downloadPath"])
+                if (
+                    method == "Input.dispatchMouseEvent"
+                    and params.get("type") == "mouseReleased"
+                ):
+                    (self.download_dir / "paper.pdf").write_bytes(b"%PDF-1.4\n")
+                return {}
+
+        with patch.object(bf, "_pause"):
+            data, reason = bf._cnki_pdf(FakeCDP(), lambda: False)
+        self.assertEqual(reason, "")
+        self.assertTrue(data.startswith(b"%PDF-"))
+
+    def test_cnki_pdf_missing_button_is_reported(self):
+        class FakeCDP:
+            def evaluate(self, expression, timeout=30):
+                return None
+
+            def call(self, method, params=None, timeout=60):
+                return {}
+
+        with patch.object(bf, "_pause"):
+            data, reason = bf._cnki_pdf(FakeCDP(), lambda: False)
+        self.assertEqual(data, b"")
+        self.assertIn("PDF", reason)
+
     def test_operation_pause_is_random_and_over_one_second(self):
         self.assertGreater(bf.PAUSE_MIN, 1.0)
         self.assertLessEqual(bf.PAUSE_MAX, 2.0)

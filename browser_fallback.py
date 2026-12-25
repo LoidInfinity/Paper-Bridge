@@ -23,7 +23,15 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sources import LIMIT, Problem, article_info, check_response, check_url, clean_url
+from sources import (
+    LIMIT,
+    Problem,
+    article_info,
+    check_response,
+    check_url,
+    clean_url,
+    is_cnki,
+)
 
 try:  # Optional: the rest of PaperBridge remains usable without this package.
     import websocket
@@ -94,13 +102,37 @@ _STATE_JS = r"""(() => {
     meta: !!document.querySelector(
       'meta[name="citation_title"], meta[name="citation_pdf_url"], meta[name="citation_doi"]'),
     pdf,
-    password: !!document.querySelector('input[type="password"]'),
+    password: Array.from(document.querySelectorAll('input[type="password"]')).some(visible),
     frames,
     cf: typeof window._cf_chl_opt === 'object'
       || !!document.querySelector('script[src*="challenge-platform"]'),
     ready: document.readyState
   };
 })()"""
+
+_CNKI_PDF_JS = r"""(() => {
+  const visible = (e) => {
+    const r = e.getBoundingClientRect();
+    const s = getComputedStyle(e);
+    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  };
+  const link = Array.from(document.querySelectorAll('a[href]')).find((a) => {
+    const text = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+    return visible(a) && /^PDF\s*(?:下载|下載|download)/i.test(text);
+  });
+  if (!link) return null;
+  link.scrollIntoView({block: 'center'});
+  const r = link.getBoundingClientRect();
+  return {x: r.left + r.width / 2, y: r.top + r.height / 2, href: link.href};
+})()"""
+
+
+def _cnki_title(title):
+    cleaned = re.sub(
+        r"\s*[-–—|]\s*(?:中国知网|CNKI)\s*$", "", (title or "").strip(), flags=re.I
+    )
+    return cleaned or (title or "").strip()
+
 
 def browser_path():
     """Return a locally installed Chromium browser, preferring Microsoft Edge."""
@@ -547,6 +579,93 @@ def _pdf_via_tab(cdp, url, stop, timeout=60):
     return b"", final
 
 
+def _cnki_pdf(cdp, stop, timeout=45):
+    """Click CNKI's in-page PDF download control and capture the browser download.
+
+    The link points at a one-use download order page, not at a .pdf asset.  A
+    synthetic JavaScript click is not treated as a user gesture by this site, so
+    the button is pressed through DevTools input events.  The browser profile's
+    own institution/personal session supplies the entitlement; no login or
+    verification is bypassed here.
+    """
+    download_dir = Path(tempfile.mkdtemp(prefix="PaperBridgeCNKI-"))
+    try:
+        _pause(stop)
+        try:
+            link = cdp.evaluate(_CNKI_PDF_JS, timeout=15)
+        except Exception:
+            return b"", "知网 PDF 下载入口读取失败"
+        if not isinstance(link, dict):
+            return b"", "知网页面未提供 PDF 下载入口（可能仅有 CAJ 版本）"
+        x, y = link.get("x"), link.get("y")
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            return b"", "知网 PDF 下载入口异常"
+        configured = False
+        for method in ("Browser.setDownloadBehavior", "Page.setDownloadBehavior"):
+            try:
+                cdp.call(
+                    method,
+                    {"behavior": "allow", "downloadPath": str(download_dir)},
+                    timeout=15,
+                )
+                configured = True
+                break
+            except Exception:
+                continue
+        if not configured:
+            return b"", "知网下载目录设置失败"
+        try:
+            cdp.call("Page.bringToFront", timeout=15)
+        except Exception:
+            pass
+        try:
+            for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+                cdp.call(
+                    "Input.dispatchMouseEvent",
+                    {
+                        "type": kind,
+                        "x": x,
+                        "y": y,
+                        "button": "left",
+                        "buttons": 0 if kind == "mouseReleased" else 1,
+                        "clickCount": 1,
+                    },
+                    timeout=15,
+                )
+                time.sleep(0.1)
+        except Exception:
+            return b"", "知网 PDF 下载点击失败"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if stop():
+                raise InterruptedError("已停止")
+            files = [path for path in download_dir.rglob("*") if path.is_file()]
+            partial = any(
+                path.suffix.lower() in (".crdownload", ".part", ".tmp") for path in files
+            )
+            pdfs = sorted(
+                (
+                    path
+                    for path in files
+                    if path.suffix.lower() == ".pdf" and path.stat().st_size > 0
+                ),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            )
+            if pdfs and not partial:
+                for path in pdfs:
+                    try:
+                        data = path.read_bytes()
+                    except OSError:
+                        continue
+                    if data.startswith(b"%PDF-"):
+                        return data, ""
+            time.sleep(0.5)
+        return b"", "知网 PDF 下载未完成，可能需要登录或订阅"
+    finally:
+        shutil.rmtree(download_dir, ignore_errors=True)
+
+
 def fetch(
     url,
     folder,
@@ -759,6 +878,20 @@ def fetch(
                 "source": source,
                 "info": info,
             }
+
+        if is_cnki(final or url):
+            cleaned = _cnki_title(title)
+            if cleaned:
+                title = cleaned
+            if not info.get("title"):
+                info["title"] = cleaned
+            if _login_page(state):
+                return fail("页面需要登录或订阅")
+            log("  知网页面，尝试 PDF 下载")
+            data, reason = _cnki_pdf(cdp, stop)
+            if data:
+                return success(data, "中国知网")
+            return fail(reason)
 
         candidates = []
         for candidate in list(info.get("main", {})) + list(extra):
