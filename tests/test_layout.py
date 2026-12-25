@@ -73,15 +73,20 @@ class EntryPoints(unittest.TestCase):
                 if anchor:
                     self.assertIn(f'id="{anchor}"', resolved.read_text("utf-8"))
         readme = (ROOT / "README.md").read_text("utf-8")
-        (sample,) = re.findall(r"```text\n(.*?)\n```", readme, re.DOTALL)
+        guide = (ROOT / "docs/AGENT_GUIDE.md").read_text("utf-8")
+        (sample,) = re.findall(r"```text\n(.*?)\n```", guide, re.DOTALL)
         examples = sample.splitlines()
         self.assertGreaterEqual(len(set(examples)), 2)
         for example in examples:
             self.assertEqual(parse_input(example)[0], example)
             self.assertEqual(canonical(example), example)
-        guide = (ROOT / "docs/AGENT_GUIDE.md").read_text("utf-8")
+        releases = "https://github.com/LoidInfinity/Paper-Bridge/releases"
+        archive = f"PaperBridge-{VERSION}-Windows-x64.zip"
+        for name in (archive, archive + ".sha256"):
+            self.assertIn(f"]({releases}/download/{VERSION}/{name})", readme)
+        self.assertIn(f"{releases}/tag/{VERSION}", readme)
         for anchor in ("desktop", "bridge"):
-            self.assertIn(f"/blob/main/docs/AGENT_GUIDE.md#{anchor}", readme)
+            self.assertIn(f"](docs/AGENT_GUIDE.md#{anchor})", readme)
             self.assertIn(f'id="{anchor}"', guide)
 
     @unittest.skipUnless(os.name == "nt", "Temporary Windows current-user profile")
